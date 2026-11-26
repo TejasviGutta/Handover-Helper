@@ -61,6 +61,8 @@ const PULLED_ITEMS = [
 // The stages, in order: uploading, uploaded, processing, done.
 // "failed" isn't used yet. It's for real upload errors in step 10.
 const STATUS_STYLES = {
+  checking: { label: "Checking", className: "bg-blue-50 text-blue-700",},
+  validated: { label: "Validated", className: "bg-green-50 text-green-700",},
   uploading: { label: "Uploading", className: "bg-gray-100 text-gray-700" },
   uploaded: { label: "Uploaded", className: "bg-brand-purple-50 text-brand-purple" },
   processing: { label: "Processing", className: "bg-blue-50 text-blue-700" },
@@ -296,27 +298,60 @@ export default function UploadPage() {
   }
 
   // Pretends to upload one file. Step 10 replaces this with the real upload.
-  function startFakeUpload(id) {
-    // Start the bar at 0%.
-    let progress = 0;
-    // Every 0.3 seconds, add a random amount (between 10% and 25%) to the bar.
-    const timer = setInterval(() => {
-      // Math.min stops it from going past 100.
-      progress = Math.min(progress + 10 + Math.random() * 15, 100);
-      updateFile(id, { progress: Math.round(progress) });
+  
+async function checkFileWithBackend(id, file) {
+  try {
+    // Get the logged-in user's Supabase access token
+    const { data, error } = await supabase.auth.getSession();
 
-      // Once the bar is full, stop the timer and move through the stages.
-      if (progress >= 100) {
-        clearInterval(timer);
-        updateFile(id, { status: "uploaded" });
-        // After 0.8 seconds, switch to Processing.
-        setTimeout(() => updateFile(id, { status: "processing" }), 800);
-        // After 2.5 seconds, switch to Done.
-        setTimeout(() => updateFile(id, { status: "done" }), 2500);
+    if (error || !data.session?.access_token) {
+      throw new Error("Please sign in again.");
+    }
+
+    // Prepare the file for FastAPI
+    const formData = new FormData();
+    formData.append("file", file);
+
+    // Send the file to your backend security checks
+    const response = await fetch(
+      "http://127.0.0.1:8000/files/check",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${data.session.access_token}`,
+        },
+        body: formData,
       }
-    }, 300);
-  }
+    );
 
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.detail || "File validation failed");
+    }
+
+    // The file passed validation, but has not been saved
+    updateFile(id, {
+      progress: 100,
+      status: "validated",
+    });
+
+  } catch (error) {
+    updateFile(id, {
+      progress: 0,
+      status: "failed",
+    });
+
+    setBlocked((current) => [
+      ...current,
+      {
+        id: crypto.randomUUID(),
+        name: file?.name ?? "Unknown File",
+        message: error.message,
+      },
+    ]);
+  }
+}
   // Runs whenever files are dropped in or picked from the file browser.
   // The tool hands us two lists: files that passed the checks,
   // and files that failed them.
@@ -327,13 +362,13 @@ export default function UploadPage() {
       id: crypto.randomUUID(),
       file,
       progress: 0,
-      status: "uploading",
+      status: "checking",
     }));
     // Only good files go into the file list.
     setFiles((current) => [...current, ...goodItems]);
 
     // Start the fake upload for each good file.
-    goodItems.forEach((item) => startFakeUpload(item.id));
+    goodItems.forEach((item) => checkFileWithBackend(item.id, item.file));
 
     // Blocked files go into the message area instead.
     // Each drop replaces the old messages, so they don't pile up.
