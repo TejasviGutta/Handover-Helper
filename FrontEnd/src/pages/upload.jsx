@@ -270,7 +270,7 @@ export default function UploadPage() {
   }
 
   // Count how many files have finished (status "done").
-  const doneCount = files.filter((item) => item.status === "done").length;
+  const doneCount = files.filter((item) => item.status === "uploaded").length;
 
   // The button only works when a project is picked AND at least one file is done.
   const canGenerate = projectId !== "" && doneCount > 0;
@@ -314,7 +314,7 @@ async function checkFileWithBackend(id, file) {
 
     // Send the file to your backend security checks
     const response = await fetch(
-      "http://127.0.0.1:8000/files/check",
+      "http://127.0.0.1:8000/files/upload",
       {
         method: "POST",
         headers: {
@@ -333,7 +333,7 @@ async function checkFileWithBackend(id, file) {
     // The file passed validation, but has not been saved
     updateFile(id, {
       progress: 100,
-      status: "validated",
+      status: "uploaded",
     });
 
   } catch (error) {

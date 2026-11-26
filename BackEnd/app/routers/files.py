@@ -6,8 +6,10 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from app.auth import get_current_user
 from app.file_security import check_uploaded_file
+from dotenv import load_dotenv
 from app.supabase_client import SUPABASE_URL
 
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 # Create the File Security router
 router = APIRouter(
