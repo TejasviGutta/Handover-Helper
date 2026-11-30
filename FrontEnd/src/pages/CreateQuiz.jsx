@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
+import { useRole } from "../lib/useRole.js";
+import { canAccessAdmin } from "../lib/roles.js";
 import "../styles/dashboard.css";
 import "../styles/admin.css";
 import "../styles/create-quiz.css";
+import "../styles/landing.css";
 
 const DOCUMENTS = [
   "Client_Status_Report.pdf",
@@ -72,8 +75,19 @@ function isValidQuestion(question) {
   );
 }
 
+function moveNavbarGlow(event) {
+  if (event.pointerType !== "mouse") return;
+  const bounds = event.currentTarget.getBoundingClientRect();
+  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
+  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
+}
+
+const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
+
 export default function CreateQuiz() {
   const navigate = useNavigate();
+  const { role, isDeparting } = useRole();
+  const showAdmin = canAccessAdmin(role, isDeparting);
   const [email, setEmail] = useState("");
   const [title, setTitle] = useState("Project handover · Knowledge check");
   const [sources, setSources] = useState(DOCUMENTS.slice(0, 2));
@@ -105,7 +119,7 @@ export default function CreateQuiz() {
 
   async function handleSignOut() {
     await supabase.auth.signOut();
-    navigate("/login");
+    navigate("/");
   }
 
   function toggleSource(file) {
@@ -230,21 +244,23 @@ export default function CreateQuiz() {
 
   return (
     <div className="dash-shell admin-shell cq-shell">
-      <header className="dash-top">
-        <Link className="dash-brand cq-brand" to="/dashboard">
-          <span className="dash-mark" aria-hidden="true" />
-          Handover Helper
+      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
+        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
+          H<span>H</span>
         </Link>
-        <nav className="admin-nav cq-nav" aria-label="Main">
-          <button type="button" onClick={() => navigate("/dashboard")}>Dashboard</button>
-        </nav>
-        <div className="dash-user">
-          <span>{email}</span>
-          <button type="button" className="dash-btn" onClick={handleSignOut}>
+        <div className="landing-nav-group landing-nav-main">
+          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
+          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
+          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
+          {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
+        </div>
+        <div className="landing-nav-group landing-nav-account">
+          {email && <span className="app-nav-email">{email}</span>}
+          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
             Sign out
           </button>
         </div>
-      </header>
+      </nav>
 
       <main className="dash-main admin-main cq-main">
         <h1>{previewMode ? "Preview your quiz" : "Create a knowledge check"}</h1>

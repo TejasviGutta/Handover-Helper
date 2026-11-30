@@ -49,8 +49,9 @@ begin
     end if;
     select role::text into actor_role from public.profiles where id = p_owner for share;
     if not found then raise exception 'Document unavailable' using errcode = '42501'; end if;
-    if doc.uploaded_by is distinct from p_owner and coalesce(actor_role, '') not in ('admin', 'manager') then
-        select email into actor_email from auth.users where id = p_owner for share;
+    if doc.uploaded_by is distinct from p_owner and coalesce(actor_role, '') <> 'admin' then
+        select email into actor_email from auth.users
+            where id = p_owner and email_confirmed_at is not null for share;
         perform 1 from public.handovers where id = doc.handover_id
             and lower(btrim(actor_email)) in (lower(btrim(departing_employee)), lower(btrim(incoming_employee)))
             for share;

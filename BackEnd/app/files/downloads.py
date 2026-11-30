@@ -6,12 +6,13 @@
 # shared or leaked, it's useless by then.
 
 from app.files.storage import BUCKET, get_client
+from app.permissions import matches_employee
 
 # How long a download link works, in seconds.
 LINK_LIFETIME_SECONDS = 120
 
 # Roles that can open any file.
-FULL_ACCESS_ROLES = {"admin", "manager"}
+FULL_ACCESS_ROLES = {"admin"}
 
 
 class FileNotAvailable(Exception):
@@ -67,9 +68,8 @@ def is_on_handover(user, handover_id):
     if not result.data:
         return False
     handover = result.data[0]
-    email = user.email.strip().lower()
     people = [handover.get("departing_employee"), handover.get("incoming_employee")]
-    return any(person and person.strip().lower() == email for person in people)
+    return any(matches_employee(user, person) for person in people)
 
 
 def access_reason(user, document):

@@ -1,11 +1,18 @@
-
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+// Pull in page-switching tools, the same ones the Dashboard uses.
+import { Link, NavLink, useNavigate } from "react-router-dom";
+
+// Pull in the ready-made drag-and-drop tool we installed.
 import { useDropzone } from "react-dropzone";
 import { supabase } from "../lib/supabaseClient.js";
+import { useRole } from "../lib/useRole.js";
+import { canAccessAdmin } from "../lib/roles.js";
 
 import "../styles/dashboard.css";
 import "../styles/admin.css";
+import "../styles/landing.css";
+
+// Pull in the Tailwind classes and brand colors for this page.
 import "./upload.css";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
@@ -209,8 +216,21 @@ function StepTracker() {
   );
 }
 
+// Glow that follows the mouse over the top nav (same as the landing page).
+function moveNavbarGlow(event) {
+  if (event.pointerType !== "mouse") return;
+  const bounds = event.currentTarget.getBoundingClientRect();
+  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
+  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
+}
+
+const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
+
+// The page itself.
 export default function UploadPage() {
   const navigate = useNavigate();
+  const { role, isDeparting } = useRole();
+  const showAdmin = canAccessAdmin(role, isDeparting);
 
   const [email, setEmail] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -398,40 +418,26 @@ export default function UploadPage() {
 
   return (
     <div className="dash-shell admin-shell upload-page">
-      <header className="dash-top">
-        <div className="dash-brand">
-          <span className="dash-mark" aria-hidden="true" />
-          Handover Helper
+      {/* Top bar, copied from the Dashboard so every page matches.
+          Later this could move into one shared file for all pages. */}
+      {/* Shared in-app nav: same capsule as the landing page. */}
+      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
+        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
+          H<span>H</span>
+        </Link>
+        <div className="landing-nav-group landing-nav-main">
+          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
+          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
+          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
+          {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
         </div>
-
-        <nav className="admin-nav" aria-label="Main">
-          <button
-            type="button"
-            onClick={() => navigate("/dashboard")}
-          >
-            Dashboard
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate("/admin")}
-          >
-            Admin
-          </button>
-        </nav>
-
-        <div className="dash-user">
-          <span>{email}</span>
-
-          <button
-            type="button"
-            className="dash-btn"
-            onClick={handleSignOut}
-          >
+        <div className="landing-nav-group landing-nav-account">
+          {email && <span className="app-nav-email">{email}</span>}
+          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
             Sign out
           </button>
         </div>
-      </header>
+      </nav>
 
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-semibold text-white sm:text-3xl">
