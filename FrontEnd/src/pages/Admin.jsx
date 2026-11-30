@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { useRole } from "../lib/useRole.js";
 import { ROLES, ADMIN_ROLES } from "../lib/roles.js";
 import "../styles/admin.css";
+import "../styles/landing.css";
 
 /* ---------- Sample data (these tabs are connected later by teammates) ---------- */
 const REVIEWS = [
@@ -51,6 +52,15 @@ function describeEntry(entry) {
 function SampleNote() {
   return <p className="admin-sample">Sample data until this tab is connected to the database.</p>;
 }
+
+function moveNavbarGlow(event) {
+  if (event.pointerType !== "mouse") return;
+  const bounds = event.currentTarget.getBoundingClientRect();
+  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
+  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
+}
+
+const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
 
 export default function Admin() {
   const navigate = useNavigate();
@@ -123,7 +133,7 @@ export default function Admin() {
 
   async function handleSignOut() {
     await supabase.auth.signOut();
-    navigate("/login");
+    navigate("/");
   }
 
   async function changeRole(id, newRole) {
@@ -176,20 +186,23 @@ export default function Admin() {
 
   return (
     <div className="dash-shell admin-shell">
-      <header className="dash-top">
-        <div className="dash-brand">
-          <span className="dash-mark" aria-hidden="true" />
-          Handover Helper
+      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
+        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
+          H<span>H</span>
+        </Link>
+        <div className="landing-nav-group landing-nav-main">
+          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
+          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
+          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
+          <NavLink to="/admin" className={navClass}>Admin</NavLink>
         </div>
-        <nav className="admin-nav" aria-label="Main">
-          <button type="button" onClick={() => navigate("/dashboard")}>Dashboard</button>
-          <button type="button" className="active">Admin</button>
-        </nav>
-        <div className="dash-user">
-          <span>{email}</span>
-          <button type="button" className="dash-btn" onClick={handleSignOut}>Sign out</button>
+        <div className="landing-nav-group landing-nav-account">
+          {email && <span className="app-nav-email">{email}</span>}
+          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
+            Sign out
+          </button>
         </div>
-      </header>
+      </nav>
 
       <main className="dash-main admin-main">
         <h1>Admin</h1>

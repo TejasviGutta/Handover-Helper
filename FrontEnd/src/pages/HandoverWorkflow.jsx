@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { handoverApi as api } from "../lib/handoverApi.js";
+import { useRole } from "../lib/useRole.js";
+import { canAccessAdmin } from "../lib/roles.js";
 import "../styles/dashboard.css";
 import "../styles/handover-workflow.css";
+import "../styles/landing.css";
 
 const statuses = {
   draft: "Draft",
@@ -12,8 +15,21 @@ const statuses = {
   approved: "Approved",
 };
 
+function moveNavbarGlow(event) {
+  if (event.pointerType !== "mouse") return;
+  const bounds = event.currentTarget.getBoundingClientRect();
+  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
+  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
+}
+
+const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
+
 export default function HandoverWorkflow() {
   const { handoverId } = useParams();
+  const navigate = useNavigate();
+  const { role, isDeparting } = useRole();
+  const showAdmin = canAccessAdmin(role, isDeparting);
+  const [email, setEmail] = useState("");
   const [account, setAccount] = useState(null);
   const [handovers, setHandovers] = useState([]);
   const [error, setError] = useState("");
@@ -43,14 +59,40 @@ export default function HandoverWorkflow() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(({ data }) => {
+      if (active) setEmail(data.user?.email ?? "");
+    });
+    return () => { active = false; };
+  }, []);
+
+  async function handleSignOut() {
+    await supabase.auth.signOut();
+    navigate("/");
+  }
+
   const handover = handovers.find(({ id }) => id === handoverId);
 
   return (
     <div className="dash-shell">
-      <header className="dash-top">
-        <div className="dash-brand"><span className="dash-mark" aria-hidden="true" />Handover Helper</div>
-        <Link to="/dashboard" className="dash-btn">Dashboard</Link>
-      </header>
+      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
+        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
+          H<span>H</span>
+        </Link>
+        <div className="landing-nav-group landing-nav-main">
+          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
+          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
+          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
+          {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
+        </div>
+        <div className="landing-nav-group landing-nav-account">
+          {email && <span className="app-nav-email">{email}</span>}
+          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
+            Sign out
+          </button>
+        </div>
+      </nav>
       <main className="dash-main workflow">
         <h1>{handover?.project_name ?? "Handover"}</h1>
         {loading && <p role="status">Loading handover…</p>}
