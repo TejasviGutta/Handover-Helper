@@ -30,7 +30,8 @@ export async function fetchLearnDocuments({ signal } = {}) {
 }
 
 export function askLearnQuestion(question, documentId, { signal, conversationId, requestId } = {}) {
-  return authorizedRequest(`/learn/conversations/${encodeURIComponent(conversationId)}/ask`, {
+  const path = conversationId ? `/learn/conversations/${encodeURIComponent(conversationId)}/ask` : "/learn/ask";
+  return authorizedRequest(path, {
     method: "POST",
     body: { document_id: documentId, question, top_k: 3, request_id: requestId },
     signal,
@@ -39,7 +40,7 @@ export function askLearnQuestion(question, documentId, { signal, conversationId,
 
 export async function fetchConversations(documentId, { signal } = {}) {
   const result = await authorizedRequest(`/learn/conversations?document_id=${encodeURIComponent(documentId)}`, { signal });
-  return result.conversations ?? [];
+  return result;
 }
 
 export async function createConversation(documentId) {

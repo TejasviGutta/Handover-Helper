@@ -90,7 +90,7 @@ def test_document_list_filters_unauthorized_metadata():
 
     other_id = str(uuid4())
     db = MagicMock()
-    db.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+    db.table.return_value.select.return_value.eq.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value.data = [
         {**DOCUMENT, "file_type": ".txt"},
         {**DOCUMENT, "id": other_id, "original_name": "someone-else.txt"},
     ]
@@ -130,3 +130,29 @@ def test_missing_authorization_returns_401():
     with TestClient(app) as c:
         response = c.get("/learn/documents")
     assert response.status_code == 401
+
+
+def test_verified_incoming_employee_can_discover_handover_document():
+    from unittest.mock import MagicMock
+
+    handover_id = str(uuid4())
+    incoming = SimpleNamespace(id=str(uuid4()), email="incoming@example.test",
+                               role="employee", email_verified=True)
+    db = MagicMock()
+    query = db.table.return_value.select.return_value.eq.return_value
+    query.or_.return_value.order.return_value.limit.return_value.execute.return_value.data = [
+        {**DOCUMENT, "handover_id": handover_id},
+    ]
+    app.dependency_overrides[get_current_user] = lambda: incoming
+    with (
+        TestClient(app) as c,
+        patch("app.routers.learn.get_client", return_value=db),
+        patch("app.routers.learn.accessible_handover_ids", return_value=[handover_id]),
+        patch("app.files.downloads.get_client") as access_db,
+        patch("app.routers.learn.is_document_indexed", return_value=True),
+    ):
+        access_db.return_value.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [
+            {"incoming_employee": incoming.email},
+        ]
+        response = c.get("/learn/documents")
+    assert [item["id"] for item in response.json()["documents"]] == [DOCUMENT_ID]

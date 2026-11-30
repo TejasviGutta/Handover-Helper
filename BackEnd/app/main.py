@@ -20,6 +20,7 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
+    Form,
     HTTPException,
     Request,
     UploadFile,
@@ -55,6 +56,7 @@ from app.files.downloads import (
 
 from app.audit import log_event
 from app.auth import get_current_user
+from app.permissions import fetch_handover, matches_employee
 
 # Our new PII-redacted ChromaDB indexing implementation.
 from app.ai.redacted_vector import index_redacted_document
@@ -116,7 +118,7 @@ def health():
 # Development-only endpoint.
 # Remove or protect before production deployment.
 @app.post("/files/check")
-async def check_file(file: UploadFile = File(...)):
+async def check_file(file: UploadFile = File(...), user=Depends(get_current_user)):
 
     content = await file.read(MAX_FILE_SIZE + 1)
 
@@ -142,7 +144,7 @@ async def check_file(file: UploadFile = File(...)):
 # Development-only endpoint.
 # Remove or protect before production deployment.
 @app.post("/files/preview")
-async def preview_file(file: UploadFile = File(...)):
+async def preview_file(file: UploadFile = File(...), user=Depends(get_current_user)):
 
     content = await file.read(MAX_FILE_SIZE + 1)
 
@@ -186,6 +188,7 @@ async def preview_file(file: UploadFile = File(...)):
 async def upload_file(
     request: Request,
     file: UploadFile = File(...),
+    handover_id: uuid.UUID = Form(...),
     user=Depends(get_current_user),
 ):
     """
@@ -202,6 +205,11 @@ async def upload_file(
     """
 
     ip = client_ip(request)
+    handover = fetch_handover(str(handover_id))
+    if not handover or user.role == "viewer" or (
+        user.role != "admin" and not matches_employee(user, handover.get("departing_employee"))
+    ):
+        raise HTTPException(404, "Handover not found.")
     label = clean_label(file.filename)
 
     # -----------------------------------------------------
@@ -307,6 +315,7 @@ async def upload_file(
             content,
             details,
             uploaded_by=user.id,
+            handover_id=str(handover_id),
             status="redacted",
             redacted_text=redacted,
             redaction_summary=summary,
@@ -346,6 +355,7 @@ async def upload_file(
             "file_type": details["extension"],
             "size": details["size"],
             "pii_hidden": summary,
+            "handover_id": str(handover_id),
         },
         ip=ip,
     )

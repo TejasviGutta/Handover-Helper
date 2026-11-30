@@ -114,3 +114,19 @@ def test_invalid_payload_does_not_echo_question():
         response = post(client, request_id='not-a-uuid')
     assert response.status_code == 422
     assert response.json() == {'detail': 'Invalid Learn request.'}
+
+
+def test_missing_memory_table_is_reported_without_disabling_stateless_api():
+    from postgrest.exceptions import APIError
+
+    with (
+        TestClient(app) as client,
+        patch('app.routers.learn._authorized_document'),
+        patch('app.routers.learn.get_client', side_effect=APIError({
+            'code': 'PGRST205', 'message': 'Table missing',
+        })),
+    ):
+        response = client.get('/learn/conversations', params={'document_id': DOC})
+
+    assert response.status_code == 200
+    assert response.json() == {'conversations': [], 'memory_available': False}

@@ -17,6 +17,7 @@ from app.documents.indexing import index_document_from_supabase
 from app.files.downloads import access_reason, get_document
 from app.files.storage import get_client
 from app.files.redact import redact_text
+from app.permissions import accessible_handover_ids
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,8 @@ def list_conversations(document_id: UUID, user=Depends(get_current_user)):
                 .order('updated_at', desc=True).execute().data or [])
         return {'conversations': rows}
     except Exception as error:
+        if getattr(error, "code", None) in {"42P01", "PGRST205"}:
+            return {"conversations": [], "memory_available": False}
         raise HTTPException(503, 'Unable to load conversations.') from error
 
 
@@ -186,21 +189,23 @@ def _authorized_document(document_id: UUID, user) -> dict:
 
 @router.get("/documents")
 def list_learn_documents(user=Depends(get_current_user)):
-    """List only this user's redacted uploads (max 200)."""
+    """List authorized redacted documents (max 200)."""
     try:
         result = (
             get_client()
             .table("documents")
             .select("id, original_name, file_type, uploaded_by, handover_id, status")
-            .eq("uploaded_by", str(user.id))
             .eq("status", "redacted")
-            .limit(200)
-            .execute()
         )
+        if user.role != "admin":
+            handovers = accessible_handover_ids(user) if getattr(user, "email_verified", False) else []
+            if handovers:
+                result = result.or_(f"uploaded_by.eq.{user.id},handover_id.in.({','.join(handovers)})")
+            else:
+                result = result.eq("uploaded_by", str(user.id))
+        result = result.order("id").limit(200).execute()
         items = []
         for record in result.data or []:
-            if str(record.get("uploaded_by")) != str(user.id):
-                continue
             if access_reason(user, record) is None:
                 continue
             indexed = is_document_indexed(str(record["id"]))

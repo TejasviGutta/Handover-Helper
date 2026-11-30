@@ -5,6 +5,7 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 // Pull in the ready-made drag-and-drop tool we installed.
 import { useDropzone } from "react-dropzone";
 import { supabase } from "../lib/supabaseClient.js";
+import { handoverApi } from "../lib/handoverApi.js";
 import { useRole } from "../lib/useRole.js";
 import { canAccessAdmin } from "../lib/roles.js";
 
@@ -16,12 +17,6 @@ import "../styles/landing.css";
 import "./upload.css";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
-
-const projects = [
-  { id: "proj-1", name: "Client portal redesign" },
-  { id: "proj-2", name: "Billing system migration" },
-  { id: "proj-3", name: "Data warehouse rollout" },
-];
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
@@ -234,6 +229,8 @@ export default function UploadPage() {
 
   const [email, setEmail] = useState("");
   const [projectId, setProjectId] = useState("");
+  const [projects, setProjects] = useState([]);
+  const [projectStatus, setProjectStatus] = useState("Loading handovers…");
   const [files, setFiles] = useState([]);
   const [blocked, setBlocked] = useState([]);
   const [generateClicked, setGenerateClicked] = useState(false);
@@ -241,9 +238,18 @@ export default function UploadPage() {
   const uploadsRef = useRef(new Map());
 
   useEffect(() => {
+    const controller = new AbortController();
     supabase.auth.getUser().then(({ data }) => {
       setEmail(data.user?.email ?? "");
     });
+    handoverApi("/handovers", { signal: controller.signal }).then((items) => {
+      const editable = items.filter((item) => item.can_edit);
+      setProjects(editable);
+      setProjectStatus(editable.length ? "" : "No handovers available for upload.");
+    }).catch(() => {
+      if (!controller.signal.aborted) setProjectStatus("Could not load handovers. Refresh to retry.");
+    });
+    return () => controller.abort();
   }, []);
 
   async function handleSignOut() {
@@ -290,6 +296,7 @@ export default function UploadPage() {
 
     const formData = new FormData();
     formData.append("file", item.file);
+    formData.append("handover_id", projectId);
 
     const xhr = new XMLHttpRequest();
     uploadsRef.current.set(item.id, xhr);
@@ -369,6 +376,7 @@ export default function UploadPage() {
   }
 
   function onDrop(acceptedFiles, rejectedFiles) {
+    if (!projectId) return;
     const goodItems = acceptedFiles.map((file) => ({
       id: crypto.randomUUID(),
       file,
@@ -414,6 +422,7 @@ export default function UploadPage() {
     onDrop,
     accept: ACCEPTED_TYPES,
     maxSize: MAX_FILE_SIZE,
+    disabled: !projectId,
   });
 
   return (
@@ -466,6 +475,7 @@ export default function UploadPage() {
               <select
                 id="project"
                 value={projectId}
+                disabled={files.length > 0 || !projects.length}
                 onChange={(e) =>
                   setProjectId(e.target.value)
                 }
@@ -480,10 +490,11 @@ export default function UploadPage() {
                     key={project.id}
                     value={project.id}
                   >
-                    {project.name}
+                    {project.project_name}
                   </option>
                 ))}
               </select>
+              {projectStatus && <p role="status">{projectStatus}</p>}
             </div>
 
             <div
