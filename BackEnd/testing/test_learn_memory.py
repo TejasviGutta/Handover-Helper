@@ -1,0 +1,116 @@
+"""Memory route tests use mocks; no Supabase or model calls."""
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from app.auth import get_current_user
+from app.main import app
+
+USER = SimpleNamespace(id=str(uuid4()), email='owner@example.test', role='employee')
+DOC, CONV, REQ = (str(uuid4()) for _ in range(3))
+CHUNKS = [{'text': 'redacted document', 'location': 'Chunk 1'}]
+PAIR = [{'id': 1, 'role': 'user', 'content': 'Question', 'sources': []},
+        {'id': 2, 'role': 'assistant', 'content': 'Answer', 'sources': [{'filename': 'Document', 'location': 'Chunk 1'}]}]
+
+
+def setup_function():
+    app.dependency_overrides[get_current_user] = lambda: USER
+
+
+def teardown_function():
+    app.dependency_overrides.clear()
+
+
+def post(client, request_id=REQ, document=DOC):
+    return client.post(f'/learn/conversations/{CONV}/ask', json={
+        'document_id': document, 'question': 'Question', 'request_id': request_id})
+
+
+def test_create_and_list_conversations_scoped_to_user_and_document():
+    db = MagicMock()
+    db.table.return_value.insert.return_value.execute.return_value.data = [{'id': CONV}]
+    db.table.return_value.select.return_value.eq.return_value.eq.return_value.order.return_value.execute.return_value.data = [{'id': CONV}, {'id': str(uuid4())}]
+    with TestClient(app) as c, patch('app.routers.learn._authorized_document'), patch('app.routers.learn.get_client', return_value=db):
+        assert c.post('/learn/conversations', json={'document_id': DOC}).json()['conversation']['id'] == CONV
+        assert len(c.get('/learn/conversations', params={'document_id': DOC}).json()['conversations']) == 2
+    assert db.table.return_value.insert.call_args.args[0]['owner_id'] == USER.id
+
+
+def test_followup_saves_only_redacted_pair_and_restores_messages():
+    db = MagicMock()
+    db.rpc.return_value.execute.return_value.data = PAIR
+    history = [{'role': 'user', 'content': 'Previous question'}, {'role': 'assistant', 'content': 'Previous answer'}]
+    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', side_effect=[[], history, PAIR]), patch('app.routers.learn._safe_chat_text', side_effect=['safe question', 'safe answer']), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS) as search, patch('app.routers.learn.answer_with_context', return_value='raw answer') as model, patch('app.routers.learn.get_client', return_value=db):
+        assert post(c).status_code == 200
+        assert c.get(f'/learn/conversations/{CONV}/messages', params={'document_id': DOC}).json()['messages'] == PAIR
+    assert model.call_args.args == ('safe question', CHUNKS, history)
+    assert search.call_args.args[0] == 'safe question'
+    assert db.rpc.call_args.args[1]['p_question'] == 'safe question'
+    assert db.rpc.call_args.args[1]['p_answer'] == 'safe answer'
+
+
+def test_retry_returns_saved_pair_without_model():
+    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=PAIR), patch('app.routers.learn.answer_with_context') as model:
+        assert post(c).json()['messages'] == PAIR
+        model.assert_not_called()
+
+
+def test_denies_other_owner_or_document_and_revoked_access():
+    from fastapi import HTTPException
+    for error in (HTTPException(404, 'Conversation not found.'), HTTPException(404, 'Document not found.')):
+        with TestClient(app) as c, patch('app.routers.learn._conversation', side_effect=error), patch('app.routers.learn.search_redacted_document') as search:
+            assert post(c).status_code == 404
+            search.assert_not_called()
+
+
+def test_conversation_query_checks_owner_and_document():
+    from fastapi import HTTPException
+    from app.routers.learn import _conversation
+    import pytest
+    db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
+    with patch('app.routers.learn._authorized_document'), patch('app.routers.learn.get_client', return_value=db):
+        with pytest.raises(HTTPException) as error:
+            _conversation(CONV, DOC, USER)
+    assert error.value.status_code == 404
+    query = db.table.return_value.select.return_value.eq.return_value
+    query.eq.assert_called_once_with('owner_id', USER.id)
+    query.eq.return_value.eq.assert_called_once_with('document_id', DOC)
+
+
+def test_model_and_save_failures_do_not_return_success():
+    db = MagicMock()
+    db.rpc.return_value.execute.side_effect = RuntimeError('database failure')
+    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn._safe_chat_text', side_effect=lambda text: text), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS), patch('app.routers.learn.answer_with_context', side_effect=RuntimeError('model')):
+        assert post(c).status_code == 503
+    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn._safe_chat_text', side_effect=lambda text: text), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS), patch('app.routers.learn.answer_with_context', return_value='answer'), patch('app.routers.learn.get_client', return_value=db):
+        assert post(c).status_code == 503
+
+
+def test_redaction_failure_never_calls_model():
+    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn.redact_text', side_effect=RuntimeError('redactor')), patch('app.routers.learn.answer_with_context') as model:
+        assert post(c).status_code == 503
+        model.assert_not_called()
+
+
+def test_redaction_collapses_per_message_labels_and_common_secrets():
+    from app.routers.learn import _safe_chat_text
+    with patch('app.routers.learn.redact_text', side_effect=lambda text: (text.replace('Alice', '[PERSON_1]'), {})):
+        assert _safe_chat_text('Alice password=hunter2') == '[REDACTED] password=[SECRET]'
+
+
+def test_credential_filter_still_works_when_presidio_misses_input():
+    from app.routers.learn import _safe_chat_text
+    with patch('app.routers.learn.redact_text', side_effect=lambda text: (text, {})):
+        question = 'password is "fake two words"\naccess_token: fake-token\nHow do I rotate credentials?'
+        result = _safe_chat_text(question)
+    assert 'fake' not in result
+    assert 'How do I rotate credentials?' in result
+
+
+def test_invalid_payload_does_not_echo_question():
+    with TestClient(app) as client:
+        response = post(client, request_id='not-a-uuid')
+    assert response.status_code == 422
+    assert response.json() == {'detail': 'Invalid Learn request.'}

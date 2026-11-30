@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import useLearnSession from "../components/learn/useLearnSession.js";
 import { SUGGESTIONS } from "../components/learn/mockLearn.js";
-import { fetchLearnDocuments, askLearnQuestion, retryLearnIndex } from "../components/learn/learnApi.js";
+import { fetchLearnDocuments, askLearnQuestion, retryLearnIndex, fetchConversations, createConversation, fetchConversationMessages } from "../components/learn/learnApi.js";
 import Sources from "../components/learn/Sources.jsx";
 import "./Learn.css";
 
@@ -35,7 +35,12 @@ export function LearnWorkspace({ user, documents = [], respond = askLearnQuestio
   const { state: arrival } = useLocation();
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState(documents[0]?.id ?? null);
-  const [conversations, setConversations] = useState({});
+  const [conversations, setConversations] = useState([]);
+  const [conversationId, setConversationId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -47,7 +52,9 @@ export function LearnWorkspace({ user, documents = [], respond = askLearnQuestio
   const composer = useRef(null);
   const document = documents.find((item) => item.id === selectedId);
   const ready = document?.indexing_status === "indexed";
-  const messages = conversations[selectedId] ?? [];
+  const retryKey = conversationId && selectedId
+    ? `learn-pending:${user.id}:${selectedId}:${conversationId}` : null;
+  const [interrupted, setInterrupted] = useState(false);
   const filtered = documents.filter((item) => item.filename.toLowerCase().includes(query.toLowerCase()));
 
   useEffect(() => () => request.current?.abort(), []);
@@ -60,7 +67,51 @@ export function LearnWorkspace({ user, documents = [], respond = askLearnQuestio
   }, [documents, arrival?.documentId]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "nearest" }); }, [messages.length, pending, selectedId]);
 
+  useEffect(() => {
+    setConversations([]); setConversationId(null); setMessages([]);
+    if (!selectedId) return;
+    const controller = new AbortController();
+    setLoadingHistory(true); setError("");
+    fetchConversations(selectedId, { signal: controller.signal }).then((items) => {
+      if (!controller.signal.aborted) { setConversations(items); setConversationId(items[0]?.id ?? null); }
+    }).catch((failure) => { if (!controller.signal.aborted) setError(failure.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoadingHistory(false); });
+    return () => controller.abort();
+  }, [selectedId, historyRevision]);
+
+  useEffect(() => {
+    setMessages([]);
+    setInterrupted(false);
+    if (!selectedId || !conversationId) return;
+    const controller = new AbortController();
+    setLoadingHistory(true); setError("");
+    fetchConversationMessages(selectedId, conversationId, { signal: controller.signal }).then((items) => {
+      if (controller.signal.aborted) return;
+      setMessages(items.map((item) => ({ ...item, text: item.content })));
+      const pendingId = sessionStorage.getItem(retryKey);
+      if (pendingId && items.some((item) => item.request_id === pendingId && item.role === "assistant")) {
+        sessionStorage.removeItem(retryKey);
+      } else {
+        setInterrupted(Boolean(pendingId));
+      }
+    }).catch((failure) => { if (!controller.signal.aborted) setError(failure.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoadingHistory(false); });
+    return () => controller.abort();
+  }, [selectedId, conversationId, retryKey]);
+
+  async function newConversation() {
+    if (!selectedId || creating || pending) return;
+    setCreating(true); setError("");
+    try {
+      const item = await createConversation(selectedId);
+      setConversations((current) => [item, ...current]);
+      setConversationId(item.id); setMessages([]); setDraft("");
+    } catch (failure) { setError(failure.message); }
+    finally { setCreating(false); }
+  }
+
   function selectDocument(id) {
+    if (creating) return;
     request.current?.abort();
     request.current = null;
     setSelectedId(id);
@@ -73,25 +124,33 @@ export function LearnWorkspace({ user, documents = [], respond = askLearnQuestio
   async function submit(event) {
     event?.preventDefault();
     const question = draft.trim();
-    if (!ready || !question || question.length > 2000 || request.current) return;
+    if (!ready || !conversationId || loadingHistory || !question || question.length > 2000 || request.current) return;
     const documentId = document.id;
     const controller = new AbortController();
     request.current = controller;
-    const userMessage = { id: crypto.randomUUID(), role: "user", text: question };
-    setConversations((current) => ({ ...current, [documentId]: [...(current[documentId] ?? []), userMessage] }));
-    setDraft("");
+    let requestId;
+    try {
+      requestId = sessionStorage.getItem(retryKey) ?? crypto.randomUUID();
+      sessionStorage.setItem(retryKey, requestId);
+    } catch {
+      request.current = null;
+      setError("Unable to keep a retry ID in this browser. No question was sent.");
+      return;
+    }
     setError("");
     setPending(true);
     try {
-      const result = await respond(question, documentId, { signal: controller.signal });
+      const result = await respond(question, documentId, { signal: controller.signal, conversationId, requestId });
       if (controller.signal.aborted || request.current !== controller) return;
-      setConversations((current) => ({ ...current, [documentId]: [...(current[documentId] ?? []), {
-        id: crypto.randomUUID(), role: "assistant", text: result.answer, sources: result.sources ?? [],
-      }] }));
+      sessionStorage.removeItem(retryKey);
+      setInterrupted(false);
+      setMessages((current) => [...current, ...result.messages.filter((item) => !current.some((saved) => saved.id === item.id)).map((item) => ({ ...item, text: item.content }))]);
+      setDraft("");
     } catch (failure) {
       if (!controller.signal.aborted && request.current === controller) {
         setError(failure instanceof Error ? failure.message : "Question failed. Please try again.");
         setDraft(question);
+        setInterrupted(true);
       }
     } finally {
       if (request.current === controller) { request.current = null; setPending(false); }
@@ -153,6 +212,16 @@ export function LearnWorkspace({ user, documents = [], respond = askLearnQuestio
           <section className="learn-chat" aria-label="Handover Assistant">
             <header className="learn-chat-header">
               <h2>Handover Assistant</h2>
+              <div className="learn-conversation-controls">
+                <label htmlFor="learn-conversation">Conversation</label>{" "}
+                <select id="learn-conversation" value={conversationId ?? ""} disabled={!selectedId || loadingHistory || pending || creating} onChange={(event) => { setConversationId(event.target.value || null); setDraft(""); }}>
+                  {!conversationId && <option value="">No conversation selected</option>}
+                  {conversations.map((item) => <option key={item.id} value={item.id}>{item.title} · {new Date(item.created_at).toLocaleString()}</option>)}
+                </select>{" "}
+                <button type="button" onClick={newConversation} disabled={!selectedId || pending || creating || loadingHistory}>{creating ? "Creating..." : "New conversation"}</button>
+                {loadingHistory && <span role="status"> Loading conversation...</span>}
+                {error && <button type="button" onClick={() => setHistoryRevision((value) => value + 1)}>Reload conversations</button>}
+              </div>
               <p>{document ? <><FileIcon type={document.type} /><span>Currently learning from: <strong>{document.filename}</strong></span></> : "Select a document to begin."}</p>
               {document && !ready && <div className="learn-index-warning">
                 <span>This document is saved but not indexed for AI yet.</span>
@@ -168,11 +237,12 @@ export function LearnWorkspace({ user, documents = [], respond = askLearnQuestio
               <div ref={bottom} />
             </div>
             <form className="learn-composer" onSubmit={submit}>
+              {interrupted && <p role="status">The previous save was not confirmed. Re-enter the same question and retry, or reopen this conversation to check its saved history.</p>}
               {error && <p className="learn-error" role="alert">{error}</p>}
               <label className="learn-sr-only" htmlFor="learn-question">Question about the selected document</label>
-              <div className="learn-composer-controls"><textarea ref={composer} id="learn-question" rows="2" maxLength={2000} placeholder="Ask a question about this document..." value={draft} disabled={!ready || pending} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+              <div className="learn-composer-controls"><textarea ref={composer} id="learn-question" rows="2" maxLength={2000} placeholder={conversationId ? "Ask a question about this document..." : "Create a conversation to begin..."} value={draft} disabled={!ready || !conversationId || loadingHistory || pending} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); }
-              }} /><button type="submit" disabled={!ready || !draft.trim() || pending}><SendIcon />Send</button></div>
+              }} /><button type="submit" disabled={!ready || !conversationId || loadingHistory || !draft.trim() || pending}><SendIcon />{interrupted ? "Retry" : "Send"}</button></div>
               <div className="learn-composer-note"><span>Answers use redacted document text. Verify important details.</span><span>{draft.length}/2000 | Shift + Enter for a new line</span></div>
             </form>
           </section>

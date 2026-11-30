@@ -29,12 +29,27 @@ export async function fetchLearnDocuments({ signal } = {}) {
   return data.documents ?? [];
 }
 
-export function askLearnQuestion(question, documentId, { signal } = {}) {
-  return authorizedRequest("/learn/ask", {
+export function askLearnQuestion(question, documentId, { signal, conversationId, requestId } = {}) {
+  return authorizedRequest(`/learn/conversations/${encodeURIComponent(conversationId)}/ask`, {
     method: "POST",
-    body: { document_id: documentId, question, top_k: 3 },
+    body: { document_id: documentId, question, top_k: 3, request_id: requestId },
     signal,
   });
+}
+
+export async function fetchConversations(documentId, { signal } = {}) {
+  const result = await authorizedRequest(`/learn/conversations?document_id=${encodeURIComponent(documentId)}`, { signal });
+  return result.conversations ?? [];
+}
+
+export async function createConversation(documentId) {
+  const result = await authorizedRequest('/learn/conversations', { method: 'POST', body: { document_id: documentId } });
+  return result.conversation;
+}
+
+export async function fetchConversationMessages(documentId, conversationId, { signal } = {}) {
+  const result = await authorizedRequest(`/learn/conversations/${encodeURIComponent(conversationId)}/messages?document_id=${encodeURIComponent(documentId)}`, { signal });
+  return result.messages ?? [];
 }
 
 export function retryLearnIndex(documentId) {
