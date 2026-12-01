@@ -10,6 +10,7 @@ import Admin from "./pages/Admin.jsx";
 import Upload from "./pages/upload.jsx";
 import Learn from "./pages/Learn.jsx";
 import CreateQuiz from "./pages/CreateQuiz.jsx";
+import CloseGaps from "./pages/CloseGaps.jsx";
 import HandoverWorkflow from "./pages/HandoverWorkflow.jsx";
 import RequireAdmin from "./components/RequireAdmin.jsx";
 
@@ -50,6 +51,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
         <Route path="/learn" element={<Learn />} />
 
         <Route path="/create-quiz" element={<CreateQuiz />} />
+        <Route path="/close-gaps" element={<CloseGaps />} />
       </Routes>
     </BrowserRouter>
   </React.StrictMode>
