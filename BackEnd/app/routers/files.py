@@ -1,6 +1,11 @@
 import os
 from pathlib import Path
 
+import re
+from fastapi import Response
+from supabase import create_client
+from storage3.exceptions import StorageApiError
+
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
@@ -113,10 +118,78 @@ async def upload_file(
             detail="Supabase Storage rejected the upload"
         )
 
-    # Return the saved file's information
     return {
         "message": "File uploaded successfully",
         "bucket": BUCKET_NAME,
         "path": storage_path,
         "size_bytes": len(contents)
     }
+
+
+@router.get("/download/{filename}")
+def download_file(
+    filename: str,
+    current_user = Depends(get_current_user)
+):
+    if (
+        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}", filename)
+        or ".." in filename
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid filename"
+        )
+    extension = Path(filename).suffix.lower()
+    if extension not in MIME_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail="Unsupported file type"
+        )
+    secret_key = os.getenv("SUPABASE_SECRET_KEY")
+
+    if not secret_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Storage download is not configured"
+        )
+
+    storage_path = f"{current_user.id}/{filename}"
+    try:
+        db = create_client(SUPABASE_URL, secret_key)
+        contents = (
+            db.storage
+            .from_(BUCKET_NAME)
+            .download(storage_path)
+        )
+    except StorageApiError as error:
+        
+        if (
+             getattr(error, "status_code", None) == 404
+             or getattr(error, "code", None) in ("NoSuchKey", "not_found")
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail="File not found"
+            ) from error
+        
+        print("Storage download error:", type(error).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to download file"
+        ) from error
+
+    except Exception as error:
+        print("Download error:", type(error).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to download file"
+        ) from error
+
+    return Response(
+        content=contents,
+        media_type=MIME_TYPES[extension],
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control" : "private, no-store"
+            }
+    )
