@@ -513,7 +513,7 @@ export default function CreateQuiz() {
           <ol className="cq-steps" aria-label="Handover steps">
             <li><span aria-hidden="true">1</span>Gather</li>
             <li aria-current="step"><span aria-hidden="true">2</span>Learn</li>
-            <li><span aria-hidden="true">3</span>Close the gaps</li>
+            <li><Link to="/close-gaps"><span aria-hidden="true">3</span>Close the gaps</Link></li>
           </ol>
         )}
         <div className="cq-status" role="status" aria-live="polite">
