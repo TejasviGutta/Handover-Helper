@@ -6,7 +6,6 @@ from app.quiz.context import (
   DocumentAccessError,
   SupabaseContextSource,
   simple_chunk,
-  user_can_access_handover,
 )
 from tests.fake_db import FakeDB
 
@@ -16,7 +15,6 @@ DOC_A = UUID("00000000-0000-0000-0000-00000000000a")
 DOC_B = UUID("00000000-0000-0000-0000-00000000000b")
 DOC_RAW = UUID("00000000-0000-0000-0000-00000000000c")
 DOC_OTHER = UUID("00000000-0000-0000-0000-00000000000d")
-USER = "user_123"
 
 
 def make_db():
@@ -31,7 +29,6 @@ def make_db():
       {"id": str(DOC_OTHER), "handover_id": str(OTHER_HANDOVER), "status": "approved",
        "redacted_text": "Belongs elsewhere."},
     ],
-    handovers=[{"id": str(HANDOVER), "created_by": USER}],
   )
 
 
@@ -52,13 +49,6 @@ def test_rejects_unredacted_foreign_or_missing_documents(doc):
   source = SupabaseContextSource(make_db())
   with pytest.raises(DocumentAccessError):
     source.get_chunks(HANDOVER, [DOC_A, doc], limit=10)
-
-
-def test_handover_access():
-  db = make_db()
-  assert user_can_access_handover(db, HANDOVER, USER)
-  assert not user_can_access_handover(db, HANDOVER, "someone_else")
-  assert not user_can_access_handover(db, OTHER_HANDOVER, USER)
 
 
 def test_simple_chunk_packs_and_splits():

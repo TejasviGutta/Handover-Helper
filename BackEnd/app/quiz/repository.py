@@ -50,18 +50,30 @@ class QuizRepository:
     result = self.client.rpc("save_quiz", params).execute().data
     return UUID(str(result))
 
-  def list_for_owner(self, handover_id: UUID, owner_id: str) -> list[QuizSummary]:
-    """Quizzes the user owns in one handover, newest first."""
+  def list_for_handover(self, handover_id: UUID, current_user_id: str) -> list[QuizSummary]:
+    """All quizzes in one handover, newest first.
+
+    owner_id is only used to set is_mine; it is never returned.
+    """
     rows = (
       self.client.table("quizzes")
-      .select("id, title, status, question_count, updated_at")
+      .select("id, title, status, question_count, updated_at, owner_id")
       .eq("handover_id", str(handover_id))
-      .eq("owner_id", str(owner_id))
       .order("updated_at", desc=True)
       .execute()
       .data
     ) or []
-    return [QuizSummary(**row) for row in rows]
+    return [
+      QuizSummary(
+        id=row["id"],
+        title=row["title"],
+        status=row["status"],
+        question_count=row["question_count"],
+        updated_at=row["updated_at"],
+        is_mine=str(row["owner_id"]) == str(current_user_id),
+      )
+      for row in rows
+    ]
 
   def get_access_info(self, quiz_id: UUID) -> dict | None:
     """Return {id, handover_id, owner_id} or None if the quiz doesn't exist."""

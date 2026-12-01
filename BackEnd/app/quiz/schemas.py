@@ -183,6 +183,8 @@ class QuizSummary(BaseModel):
   status: QuizStatus
   question_count: int
   updated_at: datetime
+  # True when the current user owns the quiz. Owner ids are never exposed.
+  is_mine: bool
 
 
 class QuizOut(BaseModel):

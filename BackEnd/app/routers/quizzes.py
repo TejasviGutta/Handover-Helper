@@ -7,9 +7,13 @@ Register in main.py:
 Endpoints:
   POST /quizzes/generate   generate questions (not saved)
   POST /quizzes            save a new quiz
-  GET  /quizzes            list the user's quizzes for a handover
+  GET  /quizzes            list a handover's quizzes (is_mine marks the user's own)
   GET  /quizzes/{quiz_id}  load a quiz for editing
   PUT  /quizzes/{quiz_id}  replace a quiz (title, settings, questions)
+
+Access uses the shared helpers in app.permissions:
+  read  (generate, list, get): handover_access
+  write (create, update):      handover_access + require_write_access
 """
 
 import logging
@@ -19,11 +23,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.auth import CurrentUser, get_current_user
-from app.quiz.context import (
-  DocumentAccessError,
-  SupabaseContextSource,
-  user_can_access_handover,
-)
+from app.permissions import handover_access, require_write_access
+from app.quiz.context import DocumentAccessError, SupabaseContextSource
 from app.quiz.generator import NoContextError, QuizGenerationError, QuizGenerator
 from app.quiz.repository import QuizRepository
 from app.quiz.schemas import (
@@ -65,13 +66,11 @@ def get_quiz_repository(db: Any = Depends(get_db)) -> QuizRepository:
 def generate_quiz(
   request: GenerateQuizRequest,
   user: CurrentUser = Depends(get_current_user),
-  db: Any = Depends(get_db),
   generator: QuizGenerator = Depends(get_quiz_generator),
 ) -> GenerateQuizResponse:
   # The service role client bypasses RLS, so check access here.
-  if not user_can_access_handover(db, request.handover_id, user.id):
-    # 404 instead of 403 so callers can't probe which handovers exist.
-    raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Handover not found.")
+  # handover_access raises 404 (not 403) so callers can't probe which handovers exist.
+  handover_access(request.handover_id, user)
 
   try:
     return generator.generate(request)
@@ -109,20 +108,25 @@ def _bad_documents() -> HTTPException:
   return HTTPException(422, detail="Some selected documents do not belong to this handover.")
 
 
-def _load_accessible_quiz(repo: QuizRepository, db: Any, quiz_id: UUID, user_id: str) -> dict:
-  """Return {id, handover_id, owner_id} if the user may access the quiz, else 404.
+def _load_accessible_quiz(
+  repo: QuizRepository, quiz_id: UUID, user: CurrentUser, write: bool = False
+) -> dict:
+  """Return {id, handover_id, owner_id} if the user may access the quiz's handover.
 
-  TEMPORARY: owner or handover creator only. Replace with the team's shared
-  access-control helper once it exists.
+  Missing quiz or no handover access: 404. Read-only user on a write: 403.
   """
   info = repo.get_access_info(quiz_id)
   if info is None:
     raise _quiz_not_found()
-  if str(info["owner_id"]) == str(user_id):
-    return info
-  if user_can_access_handover(db, info["handover_id"], user_id):
-    return info
-  raise _quiz_not_found()
+  try:
+    handover = handover_access(UUID(str(info["handover_id"])), user)
+  except HTTPException as exc:
+    if exc.status_code == status.HTTP_404_NOT_FOUND:
+      raise _quiz_not_found()
+    raise
+  if write:
+    require_write_access(handover, user)
+  return info
 
 
 def _save_or_500(repo: QuizRepository, **kwargs) -> UUID:
@@ -141,11 +145,10 @@ def _save_or_500(repo: QuizRepository, **kwargs) -> UUID:
 def create_quiz(
   body: QuizCreate,
   user: CurrentUser = Depends(get_current_user),
-  db: Any = Depends(get_db),
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> QuizOut:
-  if not user_can_access_handover(db, body.handover_id, user.id):
-    raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Handover not found.")
+  handover = handover_access(body.handover_id, user)
+  require_write_access(handover, user)
   if not repo.documents_belong_to_handover(body.handover_id, body.document_ids):
     raise _bad_documents()
 
@@ -160,12 +163,10 @@ def create_quiz(
 def list_quizzes(
   handover_id: UUID,
   user: CurrentUser = Depends(get_current_user),
-  db: Any = Depends(get_db),
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> list[QuizSummary]:
-  if not user_can_access_handover(db, handover_id, user.id):
-    raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Handover not found.")
-  quizzes = repo.list_for_owner(handover_id, user.id)
+  handover_access(handover_id, user)
+  quizzes = repo.list_for_handover(handover_id, user.id)
   logger.info("quizzes listed: count=%d", len(quizzes))
   return quizzes
 
@@ -174,10 +175,9 @@ def list_quizzes(
 def get_quiz(
   quiz_id: UUID,
   user: CurrentUser = Depends(get_current_user),
-  db: Any = Depends(get_db),
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> QuizOut:
-  _load_accessible_quiz(repo, db, quiz_id, user.id)
+  _load_accessible_quiz(repo, quiz_id, user)
   quiz = repo.get(quiz_id)
   if quiz is None:
     raise _quiz_not_found()
@@ -189,10 +189,9 @@ def update_quiz(
   quiz_id: UUID,
   body: QuizSave,
   user: CurrentUser = Depends(get_current_user),
-  db: Any = Depends(get_db),
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> QuizOut:
-  info = _load_accessible_quiz(repo, db, quiz_id, user.id)
+  info = _load_accessible_quiz(repo, quiz_id, user, write=True)
   handover_id = info["handover_id"]
   if not repo.documents_belong_to_handover(handover_id, body.document_ids):
     raise _bad_documents()

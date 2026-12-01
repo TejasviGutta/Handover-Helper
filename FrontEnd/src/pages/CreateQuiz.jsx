@@ -384,7 +384,8 @@ export default function CreateQuiz() {
     setMessage("Looking for your latest draft…");
     try {
       const quizzes = await listQuizzes(handoverId);
-      const latest = quizzes.find((quiz) => quiz.status === "draft");
+      // The list is newest first and includes teammates' quizzes; restore only your own draft.
+      const latest = quizzes.find((quiz) => quiz.is_mine === true && quiz.status === "draft");
       if (!latest) {
         setMessage("No saved draft was found for this handover.");
         return;
