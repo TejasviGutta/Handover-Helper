@@ -413,3 +413,19 @@
     margin-right: 0;
   }
 }
+
+.cq-main .cq-link-button {
+  display: inline-block;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #fff;
+  text-decoration: none;
+  background: #e31937;
+  border-radius: 8px;
+}
+
+.cq-main .cq-link-button:hover {
+  background: #c0142f;
+}

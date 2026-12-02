@@ -397,17 +397,53 @@ export default function UploadPage() {
     );
   }
 
-  function removeFile(id) {
-    const xhr = uploadsRef.current.get(id);
+  async function removeFile(id) {
+    const item = files.find((entry) => entry.id === id);
 
-    if (xhr) {
-      xhr.abort();
-      uploadsRef.current.delete(id);
+    // Still uploading, or the upload failed: nothing is stored yet, so just cancel.
+    if (!item?.documentId) {
+      const xhr = uploadsRef.current.get(id);
+      if (xhr) {
+        xhr.abort();
+        uploadsRef.current.delete(id);
+      }
+      setFiles((current) => current.filter((entry) => entry.id !== id));
+      return;
     }
 
-    setFiles((current) =>
-      current.filter((item) => item.id !== id)
-    );
+    if (
+      !window.confirm(
+        `Delete "${item.file.name}"? This permanently removes the file and its AI index.`
+      )
+    ) {
+      return;
+    }
+
+    updateFile(id, { deleting: true, error: null });
+
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error("Please sign in to delete files.");
+
+      const response = await fetch(`${API_URL}/files/${item.documentId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(
+          typeof body?.detail === "string"
+            ? body.detail
+            : "Could not delete the file. Please try again."
+        );
+      }
+
+      setFiles((current) => current.filter((entry) => entry.id !== id));
+    } catch (error) {
+      updateFile(id, { deleting: false, error: error.message });
+    }
   }
 
   function handleGenerate() {
@@ -634,12 +670,17 @@ export default function UploadPage() {
                             </button>
                           )}
 
-                        <button
+                         <button
                           type="button"
+                          disabled={item.deleting}
                           onClick={() => removeFile(item.id)}
-                          className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                          className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-60"
                         >
-                          Remove
+                          {item.deleting
+                            ? "Deleting…"
+                            : item.documentId
+                              ? "Delete"
+                              : "Remove"}
                         </button>
                       </div>
                     </li>

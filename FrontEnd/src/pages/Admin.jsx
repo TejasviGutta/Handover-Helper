@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
+import { handoverApi } from "../lib/handoverApi.js";
 import { useRole } from "../lib/useRole.js";
 import { ROLES, ADMIN_ROLES } from "../lib/roles.js";
 import "../styles/admin.css";
@@ -17,12 +18,6 @@ const GAPS = [
   { id: 1, question: "Who approves refunds over $5,000?", project: "Payments Service", asked: 6 },
   { id: 2, question: "Where are the staging DB credentials stored?", project: "Data Warehouse Migration", asked: 4 },
   { id: 3, question: "What is the renewal date for the CRM contract?", project: "Q4 Sales Pipeline", asked: 2 },
-];
-
-const DECISIONS = [
-  { id: 1, date: "Oct 28", title: "Moved billing jobs to nightly batch", project: "Payments Service", by: "Luis Ortega" },
-  { id: 2, date: "Oct 21", title: "Chose Postgres over Mongo for reporting", project: "Data Warehouse Migration", by: "Ahmed Khan" },
-  { id: 3, date: "Oct 14", title: "Dropped legacy onboarding survey", project: "Onboarding Portal", by: "Priya Nair" },
 ];
 
 const TABS = ["Overview", "Users & Access", "Review & Approval", "Knowledge Gaps", "Decision Log", "Activity"];
@@ -47,6 +42,12 @@ function describeEntry(entry) {
   }
   const label = entry.action.replace(/_/g, " ");
   return entry.target_label ? `${label} · ${entry.target_label}` : label;
+}
+
+function formatDecisionDate(value) {
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 function SampleNote() {
@@ -79,6 +80,9 @@ export default function Admin() {
   const [notice, setNotice] = useState("");
   const [reviews, setReviews] = useState(REVIEWS);
   const [gaps, setGaps] = useState(GAPS);
+  // Decisions from the backend. null while loading.
+  const [decisions, setDecisions] = useState(null);
+  const [decisionsError, setDecisionsError] = useState("");
 
   async function fetchAudit() {
     const { data, error } = await supabase
@@ -130,6 +134,22 @@ export default function Admin() {
       cancelled = true;
     };
   }, [status, canSeeUsers]);
+
+  useEffect(() => {
+    if (status !== "ready") return undefined;
+    const controller = new AbortController();
+    handoverApi("/admin/decisions", { signal: controller.signal })
+      .then((rows) => {
+        setDecisions(rows);
+        setDecisionsError("");
+      })
+      .catch((failure) => {
+        if (controller.signal.aborted) return;
+        setDecisions([]);
+        setDecisionsError(failure.message);
+      });
+    return () => controller.abort();
+  }, [status]);
 
   async function handleSignOut() {
     await supabase.auth.signOut();
@@ -367,11 +387,23 @@ export default function Admin() {
 
         {tab === "Decision Log" && (
           <>
-            <SampleNote />
+            {decisionsError && (
+              <div className="notice notice-error" role="alert">
+                Decisions could not be loaded: {decisionsError}
+              </div>
+            )}
+            {decisions === null && <p className="admin-loading">Loading decisions…</p>}
+            {decisions?.length === 0 && !decisionsError && (
+              <div className="list">
+                <p className="empty">
+                  No decisions recorded yet. They appear here when someone records one on a handover page.
+                </p>
+              </div>
+            )}
             <div className="timeline">
-              {DECISIONS.map((d) => (
+              {(decisions ?? []).map((d) => (
                 <div key={d.id} className="timeline-item">
-                  <span className="timeline-date">{d.date}</span>
+                  <span className="timeline-date">{formatDecisionDate(d.date)}</span>
                   <div>
                     <strong>{d.title}</strong>
                     <p>{d.project} · {d.by}</p>

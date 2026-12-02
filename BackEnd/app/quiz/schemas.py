@@ -198,3 +198,73 @@ class QuizOut(BaseModel):
   questions: list[SavedQuestion]
   created_at: datetime
   updated_at: datetime
+
+# ---------- Taking and grading quizzes ----------
+
+
+class AnswerIn(BaseModel):
+  """One answer: which option the person picked for one question."""
+
+  model_config = ConfigDict(extra="forbid")
+
+  question_id: UUID
+  selected_index: int = Field(ge=0, lt=OPTION_COUNT)
+
+
+class AttemptSubmit(BaseModel):
+  """Body for submitting a quiz attempt. Unanswered questions count as wrong."""
+
+  model_config = ConfigDict(extra="forbid")
+
+  answers: list[AnswerIn] = Field(min_length=1, max_length=MAX_SAVED_QUESTIONS)
+
+  @field_validator("answers")
+  @classmethod
+  def no_duplicate_questions(cls, value: list[AnswerIn]) -> list[AnswerIn]:
+    ids = [answer.question_id for answer in value]
+    if len(set(ids)) != len(ids):
+      raise ValueError("each question can only be answered once")
+    return value
+
+
+class TakeQuestion(BaseModel):
+  """A question as shown to the person taking the quiz (no answer included)."""
+
+  id: UUID
+  position: int
+  prompt: str
+  options: list[str]
+
+
+class TakeQuiz(BaseModel):
+  id: UUID
+  handover_id: UUID
+  title: str
+  question_count: int
+  questions: list[TakeQuestion]
+
+
+class QuestionResult(BaseModel):
+  question_id: UUID
+  selected_index: int | None
+  correct_index: int
+  is_correct: bool
+  explanation: str | None = None
+
+
+class AttemptResult(BaseModel):
+  attempt_id: UUID
+  quiz_id: UUID
+  score: int
+  total: int
+  percent: int
+  completed_at: datetime
+  results: list[QuestionResult]
+
+
+class AttemptSummary(BaseModel):
+  id: UUID
+  score: int
+  total: int
+  percent: int
+  completed_at: datetime

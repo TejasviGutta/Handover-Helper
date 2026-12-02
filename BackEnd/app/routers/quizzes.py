@@ -10,6 +10,9 @@ Endpoints:
   GET  /quizzes            list a handover's quizzes (is_mine marks the user's own)
   GET  /quizzes/{quiz_id}  load a quiz for editing
   PUT  /quizzes/{quiz_id}  replace a quiz (title, settings, questions)
+  GET  /quizzes/{quiz_id}/take      questions without answers, to take a published quiz
+  POST /quizzes/{quiz_id}/attempts  submit answers; the server grades and saves them
+  GET  /quizzes/{quiz_id}/attempts  the signed-in person's own past attempts
 
 Access uses the shared helpers in app.permissions:
   read  (generate, list, get): handover_access
@@ -30,11 +33,17 @@ from app.quiz.repository import QuizRepository
 from app.quiz.schemas import (
   GenerateQuizRequest,
   GenerateQuizResponse,
+  AttemptResult,
+  AttemptSubmit,
+  AttemptSummary,
   QuizCreate,
   QuizOut,
   QuizSave,
   QuizSummary,
+  TakeQuestion,
+  TakeQuiz,
 )
+from app.quiz.grading import UnknownQuestionError, grade, percent_of
 
 logger = logging.getLogger(__name__)
 
@@ -201,3 +210,104 @@ def update_quiz(
   )
   logger.info("quiz updated: questions=%d", len(body.questions))
   return repo.get(quiz_id)
+
+# ---------- Taking and grading quizzes ----------
+
+
+def _load_published_quiz(repo: QuizRepository, quiz_id: UUID, user: CurrentUser) -> dict:
+  """The quiz with its answers, if the user may see its handover and it is published."""
+  _load_accessible_quiz(repo, quiz_id, user)
+  quiz = repo.get_with_answers(quiz_id)
+  if quiz is None:
+    raise _quiz_not_found()
+  if quiz["status"] != "published":
+    raise HTTPException(status.HTTP_409_CONFLICT, detail="This quiz is not published yet.")
+  return quiz
+
+
+@router.get("/{quiz_id}/take", response_model=TakeQuiz)
+def take_quiz(
+  quiz_id: UUID,
+  user: CurrentUser = Depends(get_current_user),
+  repo: QuizRepository = Depends(get_quiz_repository),
+) -> TakeQuiz:
+  quiz = _load_published_quiz(repo, quiz_id, user)
+  # Only the fields the person needs to answer. Correct answers stay on the server.
+  return TakeQuiz(
+    id=quiz["id"],
+    handover_id=quiz["handover_id"],
+    title=quiz["title"],
+    question_count=len(quiz["questions"]),
+    questions=[
+      TakeQuestion(
+        id=question["id"],
+        position=question["position"],
+        prompt=question["prompt"],
+        options=question["options"],
+      )
+      for question in quiz["questions"]
+    ],
+  )
+
+
+@router.post("/{quiz_id}/attempts", response_model=AttemptResult, status_code=status.HTTP_201_CREATED)
+def submit_attempt(
+  quiz_id: UUID,
+  body: AttemptSubmit,
+  user: CurrentUser = Depends(get_current_user),
+  repo: QuizRepository = Depends(get_quiz_repository),
+) -> AttemptResult:
+  quiz = _load_published_quiz(repo, quiz_id, user)
+  if not quiz["questions"]:
+    raise HTTPException(422, detail="This quiz has no questions.")
+
+  try:
+    score, total, results = grade(quiz["questions"], body.answers)
+  except UnknownQuestionError:
+    raise HTTPException(422, detail="Some answers do not belong to this quiz.")
+
+  try:
+    saved = repo.save_attempt(
+      quiz_id=quiz_id,
+      user_id=user.id,
+      answers=[answer.model_dump(mode="json") for answer in body.answers],
+      score=score,
+      total=total,
+    )
+  except Exception as exc:
+    # Log the type only; messages may contain quiz content.
+    logger.error("quiz attempt save failed: %s", type(exc).__name__)
+    raise HTTPException(
+      status.HTTP_500_INTERNAL_SERVER_ERROR,
+      detail="Your answers could not be saved. Please try again.",
+    )
+
+  logger.info("quiz attempt graded: score=%d total=%d", score, total)
+  return AttemptResult(
+    attempt_id=saved["id"],
+    quiz_id=quiz_id,
+    score=score,
+    total=total,
+    percent=percent_of(score, total),
+    completed_at=saved["completed_at"],
+    results=results,
+  )
+
+
+@router.get("/{quiz_id}/attempts", response_model=list[AttemptSummary])
+def list_attempts(
+  quiz_id: UUID,
+  user: CurrentUser = Depends(get_current_user),
+  repo: QuizRepository = Depends(get_quiz_repository),
+) -> list[AttemptSummary]:
+  _load_accessible_quiz(repo, quiz_id, user)
+  return [
+    AttemptSummary(
+      id=row["id"],
+      score=row["score"],
+      total=row["total"],
+      percent=percent_of(row["score"], row["total"]),
+      completed_at=row["completed_at"],
+    )
+    for row in repo.list_attempts(quiz_id, user.id)
+  ]
