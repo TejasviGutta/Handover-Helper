@@ -827,7 +827,10 @@ export default function CreateQuiz() {
                   {busy === "restore" ? "Restoring…" : "Restore saved draft"}
                 </button>
                 <p className="cq-private">
-                  <Link to={handoverId ? `/take-quiz?handover=${handoverId}` : "/take-quiz"}>
+                  <Link
+                    className="cq-link-button"
+                    to={handoverId ? `/take-quiz?handover=${handoverId}` : "/take-quiz"}
+                  >
                     Take a published quiz →
                   </Link>
                 </p>
