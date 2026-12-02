@@ -23,6 +23,7 @@ from fastapi import (
     Form,
     HTTPException,
     Request,
+    Response,
     UploadFile,
 )
 
@@ -53,6 +54,7 @@ from app.files.downloads import (
     create_download_link,
     get_document,
 )
+from app.files.deletion import delete_document, delete_reason
 
 from app.audit import log_event
 from app.auth import get_current_user
@@ -539,3 +541,72 @@ def download_link(
         "file_name": document["original_name"],
         "expires_in_seconds": LINK_LIFETIME_SECONDS,
     }
+
+
+# ---------------------------------------------------------
+# DELETE A FILE
+# ---------------------------------------------------------
+
+@app.delete("/files/{document_id}", status_code=204)
+def delete_file(
+    document_id: uuid.UUID,
+    request: Request,
+    user=Depends(get_current_user),
+):
+    """Delete a file from the AI index, storage, and database."""
+
+    ip = client_ip(request)
+
+    try:
+        document = get_document(document_id)
+        reason = delete_reason(user, document) if document else None
+    except Exception as error:
+        logger.exception("Document lookup failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Something went wrong. Please try again.",
+        ) from error
+
+    if reason is None:
+        log_event(
+            "file.delete_denied",
+            user=user,
+            target_type="document",
+            target_id=document_id,
+            target_label=document["original_name"] if document else None,
+            details={"reason": "not_allowed" if document else "not_found"},
+            ip=ip,
+        )
+        raise HTTPException(status_code=404, detail="File not found")
+
+    try:
+        delete_document(document)
+    except Exception as error:
+        logger.exception("File deletion failed for document %s", document_id)
+        log_event(
+            "file.delete_failed",
+            user=user,
+            target_type="document",
+            target_id=document_id,
+            target_label=document["original_name"],
+            ip=ip,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete the file. Please try again.",
+        ) from error
+
+    log_event(
+        "file.delete",
+        user=user,
+        target_type="document",
+        target_id=document_id,
+        target_label=document["original_name"],
+        details={
+            "access": reason,
+            "handover_id": str(document["handover_id"]) if document.get("handover_id") else None,
+        },
+        ip=ip,
+    )
+
+    return Response(status_code=204)
