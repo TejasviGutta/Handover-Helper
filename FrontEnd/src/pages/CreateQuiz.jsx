@@ -333,7 +333,7 @@ export default function CreateQuiz() {
     }
   }
 
-  async function saveDraft() {
+    async function saveDraft(status = "draft") {
     if (!backendMode) {
       saveLocalDraft();
       return;
@@ -341,20 +341,24 @@ export default function CreateQuiz() {
 
     const payload = {
       title,
-      status: "draft",
+      status,
       difficulty: DIFFICULTY_TO_API[difficulty],
       document_ids: sources,
       questions: questions.map(toApiQuestion),
     };
 
     setBusy("save");
-    setMessage("Saving draft…");
+        setMessage(status === "published" ? "Publishing…" : "Saving draft…");
     try {
       const saved = quizId
         ? await updateQuiz(quizId, payload)
         : await createQuiz({ ...payload, handover_id: handoverId });
       setQuizId(saved.id);
-      setMessage("Draft saved to your account.");
+      setMessage(
+        status === "published"
+          ? "Quiz published. Everyone with access to this handover can now take it."
+          : "Draft saved to your account.",
+      );
     } catch (error) {
       // No localStorage fallback here: the user must know the account save failed.
       if (error?.status === 404 && quizId) {
@@ -785,9 +789,16 @@ export default function CreateQuiz() {
                   type="button"
                   disabled={Boolean(busy)}
                   aria-busy={busy === "save"}
-                  onClick={saveDraft}
+                  onClick={() => saveDraft("draft")}
                 >
                   {busy === "save" ? "Saving…" : "Save draft"}
+                </button>
+                <button
+                  type="button"
+                  disabled={!backendMode || !quizIsValid || Boolean(busy)}
+                  onClick={() => saveDraft("published")}
+                >
+                  Publish quiz
                 </button>
                 <button type="button" disabled={!quizIsValid} onClick={downloadQuiz}>
                   Download quiz
