@@ -8,17 +8,25 @@ Endpoints:
   GET /admin/decisions   recent decisions across the handovers the user may see
   GET /admin/reviews     handover guides waiting for review
 
-Admins see every handover; everyone else sees only the handovers they belong to.
+Only admins and managers may call these. Admins see every handover; managers see
+only the handovers they belong to. Everyone else gets 403.
 """
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..permissions import User, accessible_handover_ids
+from ..schemas import Role
 from ..supabase_client import supabase_admin
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+
+def require_admin_page(user: User) -> None:
+    if user.role not in (Role.admin, Role.manager):
+        raise HTTPException(403, "Only admins and managers can use the Admin page")
+
+
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin_page)])
 
 
 def _lookup(table: str, columns: str, ids: list[str]) -> dict[str, dict]:
@@ -89,6 +97,7 @@ def guides_in_review(user: User):
             "handover_id": g["handover_id"],
             "project": (projects.get(g["handover_id"]) or {}).get("project_name") or "Untitled handover",
             "by": _person(people, g["submitted_by"]),
+            "submitted_by_id": g["submitted_by"],
             "revision": g["revision"],
         }
         for g in guides

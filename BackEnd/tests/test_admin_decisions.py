@@ -1,4 +1,4 @@
-"""Tests for the Admin page decision feed."""
+"""Tests for the Admin page feeds (decisions and guides in review)."""
 
 import pytest
 from fastapi import FastAPI
@@ -30,14 +30,13 @@ class DecisionDB(FakeDB):
         {"id": H1, "project_name": "Payments Service"},
         {"id": H2, "project_name": "Data Warehouse"},
       ],
-    profiles=[{"id": U1, "email": "luis@example.com", "full_name": "Luis Ortega"}],
-    handover_guides=[
+      profiles=[{"id": U1, "email": "luis@example.com", "full_name": "Luis Ortega"}],
+      handover_guides=[
         {"handover_id": H2, "status": "in_review", "revision": 2, "submitted_by": U1},
         {"handover_id": H1, "status": "in_review", "revision": 1, "submitted_by": U1},
         {"handover_id": "00000000-0000-0000-0000-0000000000a3", "status": "draft", "revision": 1, "submitted_by": None},
       ],
     )
-    
 
 
 @pytest.fixture
@@ -62,7 +61,9 @@ def make_client(monkeypatch):
 
 
 ADMIN = make_user("admin_1", "admin@example.com", role=Role.admin)
-DEPARTING = make_user("dep_1", "departing@example.com")
+MANAGER = make_user("mgr_1", "manager@example.com", role=Role.manager)
+EMPLOYEE = make_user("emp_1", "departing@example.com")
+VIEWER = make_user("view_1", "viewer@example.com", role=Role.viewer)
 
 
 def test_admin_sees_decisions_from_every_handover_newest_first(db, make_client):
@@ -74,13 +75,13 @@ def test_admin_sees_decisions_from_every_handover_newest_first(db, make_client):
   assert body[0]["date"] == "2026-11-20"
 
 
-def test_other_users_only_see_their_own_handovers(db, make_client):
-  res = make_client(DEPARTING, [H1]).get("/admin/decisions")
+def test_managers_only_see_their_own_handovers(db, make_client):
+  res = make_client(MANAGER, [H1]).get("/admin/decisions")
   assert [row["project"] for row in res.json()] == ["Payments Service"]
 
 
 def test_user_with_no_handovers_gets_an_empty_list(db, make_client):
-  assert make_client(DEPARTING, []).get("/admin/decisions").json() == []
+  assert make_client(MANAGER, []).get("/admin/decisions").json() == []
 
 
 def test_limit_is_validated(db, make_client):
@@ -93,11 +94,18 @@ def test_reviews_lists_only_guides_waiting_for_review_sorted_by_project(db, make
   assert res.status_code == 200
   assert [row["project"] for row in res.json()] == ["Data Warehouse", "Payments Service"]
   assert res.json()[0] == {
-    "handover_id": H2, "project": "Data Warehouse", "by": "Luis Ortega", "revision": 2,
+    "handover_id": H2, "project": "Data Warehouse", "by": "Luis Ortega",
+    "submitted_by_id": U1, "revision": 2,
   }
 
 
 def test_reviews_are_limited_to_the_users_handovers(db, make_client):
-  res = make_client(DEPARTING, [H1]).get("/admin/reviews")
+  res = make_client(MANAGER, [H1]).get("/admin/reviews")
   assert [row["project"] for row in res.json()] == ["Payments Service"]
-  assert make_client(DEPARTING, []).get("/admin/reviews").json() == []
+  assert make_client(MANAGER, []).get("/admin/reviews").json() == []
+
+
+def test_employees_and_viewers_cannot_use_the_admin_feeds(db, make_client):
+  for user in (EMPLOYEE, VIEWER):
+    for path in ("/admin/decisions", "/admin/reviews"):
+      assert make_client(user, [H1, H2]).get(path).status_code == 403
