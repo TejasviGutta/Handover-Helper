@@ -101,3 +101,20 @@ export function updateQuiz(quizId, quiz, options) {
     body: quiz,
   });
 }
+
+export function getQuizToTake(quizId, options) {
+  return request(`/quizzes/${encodeURIComponent(quizId)}/take`, options);
+}
+
+// answers: [{ question_id, selected_index }]. The server grades and saves the attempt.
+export function submitQuizAttempt(quizId, answers, options) {
+  return request(`/quizzes/${encodeURIComponent(quizId)}/attempts`, {
+    ...options,
+    method: "POST",
+    body: { answers },
+  });
+}
+
+export function listQuizAttempts(quizId, options) {
+  return request(`/quizzes/${encodeURIComponent(quizId)}/attempts`, options);
+}
