@@ -9,12 +9,34 @@ import "../styles/landing.css";
 
 /* ---------- Sample data (these tabs are connected later by teammates) ---------- */
 const GAPS = [
-  { id: 1, question: "Who approves refunds over $5,000?", project: "Payments Service", asked: 6 },
-  { id: 2, question: "Where are the staging DB credentials stored?", project: "Data Warehouse Migration", asked: 4 },
-  { id: 3, question: "What is the renewal date for the CRM contract?", project: "Q4 Sales Pipeline", asked: 2 },
+  {
+    id: 1,
+    question: "Who approves refunds over $5,000?",
+    project: "Payments Service",
+    asked: 6,
+  },
+  {
+    id: 2,
+    question: "Where are the staging DB credentials stored?",
+    project: "Data Warehouse Migration",
+    asked: 4,
+  },
+  {
+    id: 3,
+    question: "What is the renewal date for the CRM contract?",
+    project: "Q4 Sales Pipeline",
+    asked: 2,
+  },
 ];
 
-const TABS = ["Overview", "Users & Access", "Review & Approval", "Knowledge Gaps", "Decision Log", "Activity"];
+const TABS = [
+  "Overview",
+  "Users & Access",
+  "Review & Approval",
+  "Knowledge Gaps",
+  "Decision Log",
+  "Activity",
+];
 const MANAGER_TABS = ["Users & Access", "Activity"];
 const ROLE_OPTIONS = Object.values(ROLES);
 const DONE_STATUSES = ["complete", "completed", "done", "closed"];
@@ -41,18 +63,32 @@ function describeEntry(entry) {
 function formatDecisionDate(value) {
   const date = new Date(`${value}T00:00:00`);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
 function SampleNote() {
-  return <p className="admin-sample">Sample data until this tab is connected to the database.</p>;
+  return (
+    <p className="admin-sample">
+      Sample data until this tab is connected to the database.
+    </p>
+  );
 }
 
 function moveNavbarGlow(event) {
   if (event.pointerType !== "mouse") return;
   const bounds = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
-  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
+  event.currentTarget.style.setProperty(
+    "--glow-x",
+    `${event.clientX - bounds.left}px`,
+  );
+  event.currentTarget.style.setProperty(
+    "--glow-y",
+    `${event.clientY - bounds.top}px`,
+  );
 }
 
 const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
@@ -63,6 +99,8 @@ export default function Admin() {
   const email = user?.email ?? "";
   const canSeeUsers = ADMIN_ROLES.includes(myRole);
   const canEditRoles = myRole === ROLES.ADMIN;
+  // Only admins may approve or reject guides. Managers can look and open the handover.
+  const canReview = myRole === ROLES.ADMIN;
 
   const [tab, setTab] = useState(TABS[0]);
   const [handovers, setHandovers] = useState([]);
@@ -103,16 +141,23 @@ export default function Admin() {
       const [h, d, p, a] = await Promise.all([
         supabase
           .from("handovers")
-          .select("id, project_name, departing_employee, incoming_employee, status, created_at")
+          .select(
+            "id, project_name, departing_employee, incoming_employee, status, created_at",
+          )
           .order("created_at", { ascending: false }),
         supabase.from("documents").select("id, handover_id, status"),
         canSeeUsers
-          ? supabase.from("profiles").select("id, email, full_name, role").order("email")
+          ? supabase
+              .from("profiles")
+              .select("id, email, full_name, role")
+              .order("email")
           : Promise.resolve({ data: [], error: null }),
         canSeeUsers
           ? supabase
               .from("audit_log")
-              .select("id, created_at, actor_email, action, target_label, details")
+              .select(
+                "id, created_at, actor_email, action, target_label, details",
+              )
               .order("created_at", { ascending: false })
               .limit(50)
           : Promise.resolve({ data: [], error: null }),
@@ -174,7 +219,9 @@ export default function Admin() {
   async function changeRole(id, newRole) {
     const previous = profiles;
     setNotice("");
-    setProfiles((list) => list.map((p) => (p.id === id ? { ...p, role: newRole } : p)));
+    setProfiles((list) =>
+      list.map((p) => (p.id === id ? { ...p, role: newRole } : p)),
+    );
 
     const { data, error } = await supabase
       .from("profiles")
@@ -187,7 +234,7 @@ export default function Admin() {
       setNotice(
         error
           ? `Could not change role: ${error.message}`
-          : "Could not change role. You may not have permission."
+          : "Could not change role. You may not have permission.",
       );
     } else {
       setNotice("Role updated.");
@@ -204,7 +251,9 @@ export default function Admin() {
         method: "POST",
         body: { revision: review.revision, outcome, comment },
       });
-      setReviews((current) => current.filter((item) => item.handover_id !== review.handover_id));
+      setReviews((current) =>
+        current.filter((item) => item.handover_id !== review.handover_id),
+      );
       setReviewResult({
         error: false,
         text:
@@ -226,36 +275,62 @@ export default function Admin() {
     () =>
       handovers.map((h) => {
         const docs = documents.filter((d) => d.handover_id === h.id);
-        const approved = docs.filter((d) => lower(d.status) === "approved").length;
-        const progress = docs.length ? Math.round((approved / docs.length) * 100) : 0;
+        const approved = docs.filter(
+          (d) => lower(d.status) === "approved",
+        ).length;
+        const progress = docs.length
+          ? Math.round((approved / docs.length) * 100)
+          : 0;
         return { ...h, docCount: docs.length, approved, progress };
       }),
-    [handovers, documents]
+    [handovers, documents],
   );
 
   const activeCount = rows.filter((r) => !isDone(r.status)).length;
   const avgProgress = rows.length
     ? Math.round(rows.reduce((sum, r) => sum + r.progress, 0) / rows.length)
     : 0;
-  const inReviewCount = documents.filter((d) => lower(d.status).includes("review")).length;
+  const inReviewCount = documents.filter((d) =>
+    lower(d.status).includes("review"),
+  ).length;
   const pendingReviews = reviews?.length ?? 0;
   const tabs = TABS.filter((t) => !MANAGER_TABS.includes(t) || canSeeUsers);
 
   return (
     <div className="dash-shell admin-shell">
-      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
-        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
+      <nav
+        className="landing-navbar"
+        aria-label="Main"
+        onPointerMove={moveNavbarGlow}
+      >
+        <Link
+          className="landing-nav-brand"
+          to="/dashboard"
+          aria-label="Handover Helper dashboard"
+        >
           H<span>H</span>
         </Link>
         <div className="landing-nav-group landing-nav-main">
-          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
-          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
-          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
-          <NavLink to="/admin" className={navClass}>Admin</NavLink>
+          <NavLink to="/dashboard" className={navClass}>
+            Dashboard
+          </NavLink>
+          <NavLink to="/upload" className={navClass}>
+            Upload Files
+          </NavLink>
+          <NavLink to="/create-quiz" className={navClass}>
+            Quizzes
+          </NavLink>
+          <NavLink to="/admin" className={navClass}>
+            Admin
+          </NavLink>
         </div>
         <div className="landing-nav-group landing-nav-account">
           {email && <span className="app-nav-email">{email}</span>}
-          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
+          <button
+            type="button"
+            className="landing-nav-register"
+            onClick={handleSignOut}
+          >
             Sign out
           </button>
         </div>
@@ -284,18 +359,26 @@ export default function Admin() {
 
         {loadError && (
           <div className="notice notice-error" role="alert">
-            Some data could not be loaded: {loadError}. This is usually a Supabase permission
-            (RLS) setting.
+            Some data could not be loaded: {loadError}. This is usually a
+            Supabase permission (RLS) setting.
           </div>
         )}
 
         {tab === "Overview" && (
           <>
             <div className="stat-row">
-              <div className="stat"><span>{activeCount}</span>Active handovers</div>
-              <div className="stat"><span>{avgProgress}%</span>Average progress</div>
-              <div className="stat"><span>{inReviewCount}</span>Documents in review</div>
-              <div className="stat"><span>{canSeeUsers ? profiles.length : "—"}</span>Team members</div>
+              <div className="stat">
+                <span>{activeCount}</span>Active handovers
+              </div>
+              <div className="stat">
+                <span>{avgProgress}%</span>Average progress
+              </div>
+              <div className="stat">
+                <span>{inReviewCount}</span>Documents in review
+              </div>
+              <div className="stat">
+                <span>{canSeeUsers ? profiles.length : "—"}</span>Team members
+              </div>
             </div>
 
             {loading ? (
@@ -309,12 +392,22 @@ export default function Admin() {
                 {rows.map((p) => (
                   <section key={p.id} className="dash-card">
                     <div className="card-head">
-                      <h2><Link className="admin-handover-link" to={`/handovers/${p.id}`}>{p.project_name || "Untitled project"}</Link></h2>
+                      <h2>
+                        <Link
+                          className="admin-handover-link"
+                          to={`/handovers/${p.id}`}
+                        >
+                          {p.project_name || "Untitled project"}
+                        </Link>
+                      </h2>
                       <span className={`pill ${statusClass(p.status)}`}>
                         {(p.status || "no status").replace(/[_-]+/g, " ")}
                       </span>
                     </div>
-                    <p>{p.departing_employee || "—"} → {p.incoming_employee || "—"}</p>
+                    <p>
+                      {p.departing_employee || "—"} →{" "}
+                      {p.incoming_employee || "—"}
+                    </p>
                     <div
                       className="progress"
                       role="progressbar"
@@ -322,7 +415,10 @@ export default function Admin() {
                       aria-valuemin={0}
                       aria-valuemax={100}
                     >
-                      <div className="progress-fill" style={{ width: `${p.progress}%` }} />
+                      <div
+                        className="progress-fill"
+                        style={{ width: `${p.progress}%` }}
+                      />
                     </div>
                     <small className="progress-label">
                       {p.docCount
@@ -338,17 +434,27 @@ export default function Admin() {
 
         {tab === "Users & Access" && canSeeUsers && (
           <>
-            {notice && <div className="notice" role="status">{notice}</div>}
+            {notice && (
+              <div className="notice" role="status">
+                {notice}
+              </div>
+            )}
             <div className="table-card">
               <table>
                 <thead>
-                  <tr><th>Name</th><th>Email</th><th>Role</th></tr>
+                  <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {profiles.map((u) => (
                     <tr key={u.id}>
                       <td>{u.full_name || "—"}</td>
-                      <td><a href={`mailto:${u.email}`}>{u.email}</a></td>
+                      <td>
+                        <a href={`mailto:${u.email}`}>{u.email}</a>
+                      </td>
                       <td>
                         <select
                           value={u.role ?? ""}
@@ -362,13 +468,21 @@ export default function Admin() {
                           }
                           onChange={(e) => changeRole(u.id, e.target.value)}
                         >
-                          {ROLE_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}
+                          {ROLE_OPTIONS.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
                         </select>
                       </td>
                     </tr>
                   ))}
                   {!loading && profiles.length === 0 && (
-                    <tr><td colSpan={3} className="empty">No users found.</td></tr>
+                    <tr>
+                      <td colSpan={3} className="empty">
+                        No users found.
+                      </td>
+                    </tr>
                   )}
                 </tbody>
               </table>
@@ -383,7 +497,9 @@ export default function Admin() {
           <>
             {reviewResult && (
               <div
-                className={reviewResult.error ? "notice notice-error" : "notice"}
+                className={
+                  reviewResult.error ? "notice notice-error" : "notice"
+                }
                 role={reviewResult.error ? "alert" : "status"}
               >
                 {reviewResult.text}
@@ -394,16 +510,21 @@ export default function Admin() {
                 Reviews could not be loaded: {reviewsError}
               </div>
             )}
-            {reviews === null && <p className="admin-loading">Loading reviews…</p>}
+            {reviews === null && (
+              <p className="admin-loading">Loading reviews…</p>
+            )}
             {reviews?.length === 0 && !reviewsError && (
               <div className="list">
-                <p className="empty">Nothing is waiting for review. Nice work.</p>
+                <p className="empty">
+                  Nothing is waiting for review. Nice work.
+                </p>
               </div>
             )}
             {reviews?.length > 0 && (
               <div className="list">
                 {reviews.map((r) => {
-                  const mine = Boolean(user?.id) && r.submitted_by_id === user.id;
+                  const mine =
+                    Boolean(user?.id) && r.submitted_by_id === user.id;
                   const busyHere = reviewBusy === r.handover_id;
                   const comment = reviewComments[r.handover_id] ?? "";
                   return (
@@ -411,8 +532,10 @@ export default function Admin() {
                       <div>
                         <strong>{r.project}</strong>
                         <p>Handover guide · submitted by {r.by}</p>
-                        <span className="pill pill-purple">Revision {r.revision} · waiting for review</span>
-                        {!mine && (
+                        <span className="pill pill-purple">
+                          Revision {r.revision} · waiting for review
+                        </span>
+                        {canReview && !mine && (
                           <input
                             className="review-comment"
                             value={comment}
@@ -430,9 +553,13 @@ export default function Admin() {
                         )}
                       </div>
                       <div className="actions">
-                        {mine ? (
-                          <small>You submitted this guide, so someone else needs to review it.</small>
-                        ) : (
+                        {canReview && mine && (
+                          <small>
+                            You submitted this guide, so someone else needs to
+                            review it.
+                          </small>
+                        )}
+                        {canReview && !mine && (
                           <>
                             <button
                               className="btn-solid"
@@ -444,13 +571,20 @@ export default function Admin() {
                             <button
                               className="dash-btn small"
                               disabled={Boolean(reviewBusy) || !comment.trim()}
-                              onClick={() => reviewGuide(r, "changes_requested")}
+                              onClick={() =>
+                                reviewGuide(r, "changes_requested")
+                              }
                             >
                               Reject
                             </button>
                           </>
                         )}
-                        <Link className="dash-btn small" to={`/handovers/${r.handover_id}`}>Open</Link>
+                        <Link
+                          className="dash-btn small"
+                          to={`/handovers/${r.handover_id}`}
+                        >
+                          Open
+                        </Link>
                       </div>
                     </div>
                   );
@@ -464,14 +598,23 @@ export default function Admin() {
           <>
             <SampleNote />
             <div className="list">
-              {gaps.length === 0 && <p className="empty">No open gaps. Nice work.</p>}
+              {gaps.length === 0 && (
+                <p className="empty">No open gaps. Nice work.</p>
+              )}
               {gaps.map((g) => (
                 <div key={g.id} className="list-item">
                   <div>
                     <strong>{g.question}</strong>
-                    <p>{g.project} · asked {g.asked} times in Q&amp;A chat</p>
+                    <p>
+                      {g.project} · asked {g.asked} times in Q&amp;A chat
+                    </p>
                   </div>
-                  <button className="dash-btn small" onClick={() => resolveGap(g.id)}>Mark answered</button>
+                  <button
+                    className="dash-btn small"
+                    onClick={() => resolveGap(g.id)}
+                  >
+                    Mark answered
+                  </button>
                 </div>
               ))}
             </div>
@@ -485,21 +628,28 @@ export default function Admin() {
                 Decisions could not be loaded: {decisionsError}
               </div>
             )}
-            {decisions === null && <p className="admin-loading">Loading decisions…</p>}
+            {decisions === null && (
+              <p className="admin-loading">Loading decisions…</p>
+            )}
             {decisions?.length === 0 && !decisionsError && (
               <div className="list">
                 <p className="empty">
-                  No decisions recorded yet. They appear here when someone records one on a handover page.
+                  No decisions recorded yet. They appear here when someone
+                  records one on a handover page.
                 </p>
               </div>
             )}
             <div className="timeline">
               {(decisions ?? []).map((d) => (
                 <div key={d.id} className="timeline-item">
-                  <span className="timeline-date">{formatDecisionDate(d.date)}</span>
+                  <span className="timeline-date">
+                    {formatDecisionDate(d.date)}
+                  </span>
                   <div>
                     <strong>{d.title}</strong>
-                    <p>{d.project} · {d.by}</p>
+                    <p>
+                      {d.project} · {d.by}
+                    </p>
                   </div>
                 </div>
               ))}
@@ -511,7 +661,11 @@ export default function Admin() {
           <div className="table-card">
             <table>
               <thead>
-                <tr><th>When</th><th>Who</th><th>What</th></tr>
+                <tr>
+                  <th>When</th>
+                  <th>Who</th>
+                  <th>What</th>
+                </tr>
               </thead>
               <tbody>
                 {auditRows.map((e) => (
@@ -522,12 +676,17 @@ export default function Admin() {
                   </tr>
                 ))}
                 {!loading && auditRows.length === 0 && (
-                  <tr><td colSpan={3} className="empty">No activity yet.</td></tr>
+                  <tr>
+                    <td colSpan={3} className="empty">
+                      No activity yet.
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
             <p className="table-note">
-              Entries are written automatically by the database and can&apos;t be edited or deleted.
+              Entries are written automatically by the database and can&apos;t
+              be edited or deleted.
             </p>
           </div>
         )}
