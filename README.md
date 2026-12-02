@@ -1,5 +1,30 @@
 # Handover Helper
 
+## Contacts map
+
+Each handover page includes contacts with a name, email, role or team, and
+responsibility notes. Uploading a document automatically extracts email-based
+contacts locally before PII redaction. Table headers and labeled fields supply
+roles and responsibilities, while local Presidio name detection can associate
+names with nearby emails. Missing names use the email as their label, and missing
+roles display "Contact". Review extracted fields for accuracy. Email links open
+the user's mail application. Handover
+participants and members can read contacts through the backend. App viewers
+and members with viewer access cannot add, edit, or remove contacts.
+
+Apply `BackEnd/supabase/migrations/202612020001_contacts_map.sql` before deploying
+the contacts routes. It creates `public.contacts` with row-level security and
+backend-only table access. All requests use the existing handover permission
+checks. Updates and deletes require the current revision to prevent stale edits.
+The migration creates a new table and leaves existing handover rows intact.
+Then apply `BackEnd/supabase/migrations/202612020002_document_contacts.sql` to
+add source document references and duplicate protection. Extraction preserves
+existing contacts and manual corrections when the same email is found again.
+Contact fields are stored separately from redacted document text and never sent
+to the AI search index. Only new uploads populate contacts automatically.
+Re-upload an older document to extract its contacts. Contact extraction failures
+are shown on the upload page and do not discard a successfully saved document.
+
 Handover Helper is a React/Vite application for transferring project knowledge. It includes authentication, a dashboard, and a quiz builder for creating editable knowledge checks from handover documents.
 
 ## Features

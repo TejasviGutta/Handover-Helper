@@ -4,6 +4,7 @@ import { supabase } from "../lib/supabaseClient.js";
 import { handoverApi as api } from "../lib/handoverApi.js";
 import { useRole } from "../lib/useRole.js";
 import { canAccessAdmin } from "../lib/roles.js";
+import ContactsMap from "../components/ContactsMap.jsx";
 import "../styles/dashboard.css";
 import "../styles/handover-workflow.css";
 import "../styles/landing.css";
@@ -138,6 +139,7 @@ export default function HandoverWorkflow() {
         {!loading && !error && account && !handover && (
           <p>This handover isn’t available to your account.</p>
         )}
+        {handover && <ContactsMap key={handover.id} handover={handover} />}
         {handover && (
           <HandoverDetails
             key={handover.id}

@@ -30,7 +30,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routers import admin, checklist, gaps, handover_workflow, members, quizzes, users
+from .routers import admin, checklist, contacts, gaps, handover_workflow, members, quizzes, users
 
 from app.files.security import (
     MAX_FILE_SIZE,
@@ -44,7 +44,8 @@ from app.files.extract import (
     extract_text,
 )
 
-from app.files.redact import redact_text
+from app.files.redact import find_pii, redact_text
+from app.documents.contacts import extract_contacts, save_extracted_contacts
 
 from app.files.storage import save_file
 
@@ -94,6 +95,7 @@ app.include_router(handover_workflow.directory_router)
 app.include_router(learn.router)
 app.include_router(quizzes.router)
 app.include_router(checklist.router)
+app.include_router(contacts.router)
 app.include_router(admin.router)
 app.include_router(gaps.router)
 
@@ -308,6 +310,15 @@ async def upload_file(
             detail="This file couldn't be processed. Please try again.",
         ) from error
 
+    contact_candidates = []
+    contacts_status = "extracted"
+    try:
+        contact_candidates = extract_contacts(text, person_finder=find_pii)
+    except Exception:
+        # Contact discovery must not prevent an otherwise successful upload.
+        contacts_status = "failed"
+        logger.warning("Contact extraction failed during document upload")
+
     # Original extracted text must never enter ChromaDB.
     del text
 
@@ -347,8 +358,20 @@ async def upload_file(
         ) from error
 
     # -----------------------------------------------------
-    # 6. AUDIT SUCCESSFUL UPLOAD
+    # 6. SAVE CONTACTS AND AUDIT SUCCESSFUL UPLOAD
     # -----------------------------------------------------
+
+    contacts_added = 0
+    if contacts_status != "failed":
+        try:
+            contacts_added = save_extracted_contacts(
+                contact_candidates, str(handover_id), str(record["id"]), user.id,
+            )
+            contacts_status = "saved"
+        except Exception:
+            contacts_status = "failed"
+            logger.warning("Saving extracted contacts failed for document %s", record["id"])
+    del contact_candidates
 
     log_event(
         "file.upload",
@@ -428,6 +451,8 @@ async def upload_file(
         "status": "uploaded",
         "indexing_status": indexing_status,
         "chunks_indexed": chunks_indexed,
+        "contacts_status": contacts_status,
+        "contacts_added": contacts_added,
         "hidden": summary,
         "document": record,
     }
