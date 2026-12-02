@@ -30,7 +30,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routers import admin, checklist, handover_workflow, members, quizzes, users
+from .routers import admin, checklist, gaps, handover_workflow, members, quizzes, users
 
 from app.files.security import (
     MAX_FILE_SIZE,
@@ -95,6 +95,7 @@ app.include_router(learn.router)
 app.include_router(quizzes.router)
 app.include_router(checklist.router)
 app.include_router(admin.router)
+app.include_router(gaps.router)
 
 # ---------------------------------------------------------
 # HELPERS
