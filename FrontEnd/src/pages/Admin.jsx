@@ -75,6 +75,9 @@ export default function Admin() {
   // Guides waiting for review, from the backend. null while loading.
   const [reviews, setReviews] = useState(null);
   const [reviewsError, setReviewsError] = useState("");
+  const [reviewComments, setReviewComments] = useState({});
+  const [reviewBusy, setReviewBusy] = useState(null);
+  const [reviewResult, setReviewResult] = useState(null);
   const [gaps, setGaps] = useState(GAPS);
   // Decisions from the backend. null while loading.
   const [decisions, setDecisions] = useState(null);
@@ -189,6 +192,30 @@ export default function Admin() {
     } else {
       setNotice("Role updated.");
       fetchAudit();
+    }
+  }
+
+  async function reviewGuide(review, outcome) {
+    const comment = (reviewComments[review.handover_id] ?? "").trim();
+    setReviewBusy(review.handover_id);
+    setReviewResult(null);
+    try {
+      await handoverApi(`/handovers/${review.handover_id}/guide/review`, {
+        method: "POST",
+        body: { revision: review.revision, outcome, comment },
+      });
+      setReviews((current) => current.filter((item) => item.handover_id !== review.handover_id));
+      setReviewResult({
+        error: false,
+        text:
+          outcome === "approved"
+            ? `Approved the guide for ${review.project}.`
+            : `Requested changes on the guide for ${review.project}.`,
+      });
+    } catch (failure) {
+      setReviewResult({ error: true, text: failure.message });
+    } finally {
+      setReviewBusy(null);
     }
   }
 
@@ -354,6 +381,14 @@ export default function Admin() {
 
         {tab === "Review & Approval" && (
           <>
+            {reviewResult && (
+              <div
+                className={reviewResult.error ? "notice notice-error" : "notice"}
+                role={reviewResult.error ? "alert" : "status"}
+              >
+                {reviewResult.text}
+              </div>
+            )}
             {reviewsError && (
               <div className="notice notice-error" role="alert">
                 Reviews could not be loaded: {reviewsError}
@@ -367,18 +402,59 @@ export default function Admin() {
             )}
             {reviews?.length > 0 && (
               <div className="list">
-                {reviews.map((r) => (
-                  <div key={r.handover_id} className="list-item">
-                    <div>
-                      <strong>{r.project}</strong>
-                      <p>Handover guide · submitted by {r.by}</p>
-                      <span className="pill pill-purple">Revision {r.revision} · waiting for review</span>
+                {reviews.map((r) => {
+                  const mine = Boolean(user?.id) && r.submitted_by_id === user.id;
+                  const busyHere = reviewBusy === r.handover_id;
+                  const comment = reviewComments[r.handover_id] ?? "";
+                  return (
+                    <div key={r.handover_id} className="list-item">
+                      <div>
+                        <strong>{r.project}</strong>
+                        <p>Handover guide · submitted by {r.by}</p>
+                        <span className="pill pill-purple">Revision {r.revision} · waiting for review</span>
+                        {!mine && (
+                          <input
+                            className="review-comment"
+                            value={comment}
+                            maxLength={10000}
+                            disabled={busyHere}
+                            placeholder="Comment (required to reject)"
+                            aria-label={`Review comment for ${r.project}`}
+                            onChange={(event) =>
+                              setReviewComments((current) => ({
+                                ...current,
+                                [r.handover_id]: event.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </div>
+                      <div className="actions">
+                        {mine ? (
+                          <small>You submitted this guide, so someone else needs to review it.</small>
+                        ) : (
+                          <>
+                            <button
+                              className="btn-solid"
+                              disabled={Boolean(reviewBusy)}
+                              onClick={() => reviewGuide(r, "approved")}
+                            >
+                              {busyHere ? "Working…" : "Approve"}
+                            </button>
+                            <button
+                              className="dash-btn small"
+                              disabled={Boolean(reviewBusy) || !comment.trim()}
+                              onClick={() => reviewGuide(r, "changes_requested")}
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                        <Link className="dash-btn small" to={`/handovers/${r.handover_id}`}>Open</Link>
+                      </div>
                     </div>
-                    <div className="actions">
-                      <Link className="btn-solid" to={`/handovers/${r.handover_id}`}>Open to review</Link>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </>
