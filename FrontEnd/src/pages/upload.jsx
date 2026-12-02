@@ -243,8 +243,10 @@ export default function UploadPage() {
       setEmail(data.user?.email ?? "");
     });
     handoverApi("/handovers", { signal: controller.signal }).then((items) => {
+      if (controller.signal.aborted) return;
       const editable = items.filter((item) => item.can_edit);
       setProjects(editable);
+      if (editable.length === 1) setProjectId(editable[0].id);
       setProjectStatus(editable.length ? "" : "No handovers available for upload.");
     }).catch(() => {
       if (!controller.signal.aborted) setProjectStatus("Could not load handovers. Refresh to retry.");
@@ -341,6 +343,11 @@ export default function UploadPage() {
               : "index_failed",
           documentId,
           indexingStatus: body?.indexing_status,
+          contactsMessage: body?.contacts_status === "saved"
+            ? `${body.contacts_added ?? 0} new contacts added to the handover.`
+            : body?.contacts_status === "failed"
+              ? "Document saved, but contacts could not be extracted. Re-upload to retry."
+              : null,
           error:
             indexed && documentId
               ? null
@@ -535,10 +542,13 @@ export default function UploadPage() {
 
             <div
               {...getRootProps()}
-              className={`mt-6 cursor-pointer rounded-xl border-2 border-dashed px-6 py-10 text-center transition ${
-                isDragActive
+              aria-disabled={!projectId}
+              className={`mt-6 rounded-xl border-2 border-dashed px-6 py-10 text-center transition ${
+                !projectId
+                  ? "cursor-not-allowed border-gray-300 bg-gray-100"
+                  : isDragActive
                   ? "border-brand-red bg-red-50"
-                  : "border-gray-300 bg-gray-50 hover:border-red-300"
+                  : "cursor-pointer border-gray-300 bg-gray-50 hover:border-red-300"
               }`}
             >
               <input {...getInputProps()} />
@@ -548,7 +558,9 @@ export default function UploadPage() {
               </div>
 
               <p className="mt-4 font-medium text-gray-900">
-                {isDragActive
+                {!projectId
+                  ? "Select a project above to upload files."
+                  : isDragActive
                   ? "Drop your files here"
                   : "Hand off your work. Drop files here or click to browse."}
               </p>
@@ -612,6 +624,7 @@ export default function UploadPage() {
                             {fileTypeLabel(item.file.name)}
                           </p>
 
+                          {item.contactsMessage && <p className="mt-1 text-sm text-gray-600">{item.contactsMessage}</p>}
                           {item.error && (
                             <p className="mt-1 text-sm text-red-600">
                               {item.error}
