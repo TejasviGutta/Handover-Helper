@@ -104,7 +104,7 @@ def list_workflow_handovers(user: User):
                     can_write=can_write and not read_only,
                     can_edit=can_write and (admin or departing),
                     can_review=can_write and (admin or incoming),
-                    can_approve=can_write and departing,
+                    can_approve=can_write and (admin or departing),
                 ))
         if len(rows) < page_size:
             return handovers
@@ -228,8 +228,10 @@ def submit_guide(body: GuideRevision, handover: Handover, user: User):
 @router.post("/guide/review", response_model=Guide)
 def review_guide(body: GuideReview, handover: Handover, user: User):
     if body.outcome == "approved":
-        if user.role == Role.viewer or not matches_employee(user, handover["departing_employee"]):
-            raise HTTPException(403, "Only the departing employee can approve the guide")
+        if user.role == Role.viewer or not (
+            user.role == Role.admin or matches_employee(user, handover["departing_employee"])
+        ):
+            raise HTTPException(403, "Only the departing employee or an admin can approve the guide")
     elif user.role == Role.viewer or not (
         user.role == Role.admin or matches_employee(user, handover["incoming_employee"])
     ):
@@ -239,7 +241,7 @@ def review_guide(body: GuideReview, handover: Handover, user: User):
     guide = get_saved_guide(handover["id"])
     if guide["revision"] != body.revision or guide["status"] != "in_review":
         raise HTTPException(409, "Guide revision or status changed. Reload the guide and try again.")
-    if body.outcome == "changes_requested" and guide["submitted_by"] == user.id:
+    if guide["submitted_by"] == user.id:
         raise HTTPException(403, "The submitter cannot review their own guide")
     return update_guide(
         handover["id"],

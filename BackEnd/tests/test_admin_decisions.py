@@ -30,8 +30,14 @@ class DecisionDB(FakeDB):
         {"id": H1, "project_name": "Payments Service"},
         {"id": H2, "project_name": "Data Warehouse"},
       ],
-      profiles=[{"id": U1, "email": "luis@example.com", "full_name": "Luis Ortega"}],
+    profiles=[{"id": U1, "email": "luis@example.com", "full_name": "Luis Ortega"}],
+    handover_guides=[
+        {"handover_id": H2, "status": "in_review", "revision": 2, "submitted_by": U1},
+        {"handover_id": H1, "status": "in_review", "revision": 1, "submitted_by": U1},
+        {"handover_id": "00000000-0000-0000-0000-0000000000a3", "status": "draft", "revision": 1, "submitted_by": None},
+      ],
     )
+    
 
 
 @pytest.fixture
@@ -80,3 +86,18 @@ def test_user_with_no_handovers_gets_an_empty_list(db, make_client):
 def test_limit_is_validated(db, make_client):
   assert make_client(ADMIN, None).get("/admin/decisions?limit=0").status_code == 422
   assert len(make_client(ADMIN, None).get("/admin/decisions?limit=1").json()) == 1
+
+
+def test_reviews_lists_only_guides_waiting_for_review_sorted_by_project(db, make_client):
+  res = make_client(ADMIN, None).get("/admin/reviews")
+  assert res.status_code == 200
+  assert [row["project"] for row in res.json()] == ["Data Warehouse", "Payments Service"]
+  assert res.json()[0] == {
+    "handover_id": H2, "project": "Data Warehouse", "by": "Luis Ortega", "revision": 2,
+  }
+
+
+def test_reviews_are_limited_to_the_users_handovers(db, make_client):
+  res = make_client(DEPARTING, [H1]).get("/admin/reviews")
+  assert [row["project"] for row in res.json()] == ["Payments Service"]
+  assert make_client(DEPARTING, []).get("/admin/reviews").json() == []

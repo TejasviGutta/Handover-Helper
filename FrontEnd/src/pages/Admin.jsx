@@ -8,12 +8,6 @@ import "../styles/admin.css";
 import "../styles/landing.css";
 
 /* ---------- Sample data (these tabs are connected later by teammates) ---------- */
-const REVIEWS = [
-  { id: 1, item: "Payments runbook.pdf", project: "Payments Service", by: "Luis Ortega", flag: "Contains 3 redacted items" },
-  { id: 2, item: "Vendor contacts.xlsx", project: "Q4 Sales Pipeline", by: "Maya Chen", flag: "Confidential steps removed" },
-  { id: 3, item: "Migration plan.docx", project: "Data Warehouse Migration", by: "Ahmed Khan", flag: "No issues found" },
-];
-
 const GAPS = [
   { id: 1, question: "Who approves refunds over $5,000?", project: "Payments Service", asked: 6 },
   { id: 2, question: "Where are the staging DB credentials stored?", project: "Data Warehouse Migration", asked: 4 },
@@ -78,7 +72,12 @@ export default function Admin() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [notice, setNotice] = useState("");
-  const [reviews, setReviews] = useState(REVIEWS);
+  // Guides waiting for review, from the backend. null while loading.
+  const [reviews, setReviews] = useState(null);
+  const [reviewsError, setReviewsError] = useState("");
+  const [reviewComments, setReviewComments] = useState({});
+  const [reviewBusy, setReviewBusy] = useState(null);
+  const [reviewResult, setReviewResult] = useState(null);
   const [gaps, setGaps] = useState(GAPS);
   // Decisions from the backend. null while loading.
   const [decisions, setDecisions] = useState(null);
@@ -151,6 +150,22 @@ export default function Admin() {
     return () => controller.abort();
   }, [status]);
 
+  useEffect(() => {
+    if (status !== "ready") return undefined;
+    const controller = new AbortController();
+    handoverApi("/admin/reviews", { signal: controller.signal })
+      .then((rows) => {
+        setReviews(rows);
+        setReviewsError("");
+      })
+      .catch((failure) => {
+        if (controller.signal.aborted) return;
+        setReviews([]);
+        setReviewsError(failure.message);
+      });
+    return () => controller.abort();
+  }, [status]);
+
   async function handleSignOut() {
     await supabase.auth.signOut();
     navigate("/");
@@ -180,8 +195,30 @@ export default function Admin() {
     }
   }
 
-  const resolveReview = (id, outcome) =>
-    setReviews((r) => r.map((x) => (x.id === id ? { ...x, outcome } : x)));
+  async function reviewGuide(review, outcome) {
+    const comment = (reviewComments[review.handover_id] ?? "").trim();
+    setReviewBusy(review.handover_id);
+    setReviewResult(null);
+    try {
+      await handoverApi(`/handovers/${review.handover_id}/guide/review`, {
+        method: "POST",
+        body: { revision: review.revision, outcome, comment },
+      });
+      setReviews((current) => current.filter((item) => item.handover_id !== review.handover_id));
+      setReviewResult({
+        error: false,
+        text:
+          outcome === "approved"
+            ? `Approved the guide for ${review.project}.`
+            : `Requested changes on the guide for ${review.project}.`,
+      });
+    } catch (failure) {
+      setReviewResult({ error: true, text: failure.message });
+    } finally {
+      setReviewBusy(null);
+    }
+  }
+
   const resolveGap = (id) => setGaps((g) => g.filter((x) => x.id !== id));
 
   // Progress = approved documents / all documents for that handover.
@@ -201,7 +238,7 @@ export default function Admin() {
     ? Math.round(rows.reduce((sum, r) => sum + r.progress, 0) / rows.length)
     : 0;
   const inReviewCount = documents.filter((d) => lower(d.status).includes("review")).length;
-  const pendingReviews = reviews.filter((r) => !r.outcome).length;
+  const pendingReviews = reviews?.length ?? 0;
   const tabs = TABS.filter((t) => !MANAGER_TABS.includes(t) || canSeeUsers);
 
   return (
@@ -344,26 +381,82 @@ export default function Admin() {
 
         {tab === "Review & Approval" && (
           <>
-            <SampleNote />
-            <div className="list">
-              {reviews.map((r) => (
-                <div key={r.id} className="list-item">
-                  <div>
-                    <strong>{r.item}</strong>
-                    <p>{r.project} · submitted by {r.by}</p>
-                    <span className="pill pill-purple">{r.flag}</span>
-                  </div>
-                  {r.outcome ? (
-                    <span className={`pill ${r.outcome === "Approved" ? "pill-green" : "pill-red"}`}>{r.outcome}</span>
-                  ) : (
-                    <div className="actions">
-                      <button className="btn-solid" onClick={() => resolveReview(r.id, "Approved")}>Approve</button>
-                      <button className="dash-btn small" onClick={() => resolveReview(r.id, "Rejected")}>Reject</button>
+            {reviewResult && (
+              <div
+                className={reviewResult.error ? "notice notice-error" : "notice"}
+                role={reviewResult.error ? "alert" : "status"}
+              >
+                {reviewResult.text}
+              </div>
+            )}
+            {reviewsError && (
+              <div className="notice notice-error" role="alert">
+                Reviews could not be loaded: {reviewsError}
+              </div>
+            )}
+            {reviews === null && <p className="admin-loading">Loading reviews…</p>}
+            {reviews?.length === 0 && !reviewsError && (
+              <div className="list">
+                <p className="empty">Nothing is waiting for review. Nice work.</p>
+              </div>
+            )}
+            {reviews?.length > 0 && (
+              <div className="list">
+                {reviews.map((r) => {
+                  const mine = Boolean(user?.id) && r.submitted_by_id === user.id;
+                  const busyHere = reviewBusy === r.handover_id;
+                  const comment = reviewComments[r.handover_id] ?? "";
+                  return (
+                    <div key={r.handover_id} className="list-item">
+                      <div>
+                        <strong>{r.project}</strong>
+                        <p>Handover guide · submitted by {r.by}</p>
+                        <span className="pill pill-purple">Revision {r.revision} · waiting for review</span>
+                        {!mine && (
+                          <input
+                            className="review-comment"
+                            value={comment}
+                            maxLength={10000}
+                            disabled={busyHere}
+                            placeholder="Comment (required to reject)"
+                            aria-label={`Review comment for ${r.project}`}
+                            onChange={(event) =>
+                              setReviewComments((current) => ({
+                                ...current,
+                                [r.handover_id]: event.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </div>
+                      <div className="actions">
+                        {mine ? (
+                          <small>You submitted this guide, so someone else needs to review it.</small>
+                        ) : (
+                          <>
+                            <button
+                              className="btn-solid"
+                              disabled={Boolean(reviewBusy)}
+                              onClick={() => reviewGuide(r, "approved")}
+                            >
+                              {busyHere ? "Working…" : "Approve"}
+                            </button>
+                            <button
+                              className="dash-btn small"
+                              disabled={Boolean(reviewBusy) || !comment.trim()}
+                              onClick={() => reviewGuide(r, "changes_requested")}
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                        <Link className="dash-btn small" to={`/handovers/${r.handover_id}`}>Open</Link>
+                      </div>
                     </div>
-                  )}
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 
