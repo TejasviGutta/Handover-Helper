@@ -2,30 +2,6 @@
    Colors come from the existing palette: --ink, --muted, --line, the quiz
    purple (#5236ab / #efebfa / #f6f5fb) and the amber status dot used on Upload. */
 
-/* Step bar links (also used by the Create Quiz step bar). They look the same as
-   the plain steps; only hover and keyboard focus show that they are links. */
-.cq-steps li > a {
-  display: flex;
-  align-items: center;
-  flex: 1 1 auto;
-  gap: 8px;
-  min-width: 0;
-  color: inherit;
-  text-decoration: none;
-  border-radius: 6px;
-}
-
-.cq-steps li > a:hover {
-  color: #5236ab;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.cq-steps li > a:focus-visible {
-  outline: 2px solid #5236ab;
-  outline-offset: 4px;
-}
-
 .gaps-main {
   max-width: 1120px;
 }
@@ -500,11 +476,5 @@
 
   .cq-main .gaps-answer-form textarea {
     min-height: 180px;
-  }
-
-  .cq-steps li > a {
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 4px;
   }
 }

@@ -3,8 +3,14 @@ import { Link, NavLink, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { useRole } from "../lib/useRole.js";
 import { canAccessAdmin } from "../lib/roles.js";
-import { handoverApi } from "../lib/handoverApi.js";
-import { addGap, answerGap, listGaps, updateGapStatus } from "../lib/gapsApi.js";
+import {
+  GapsUnavailableError,
+  addGap,
+  answerGap,
+  listGaps,
+  listHandovers,
+  updateGapStatus,
+} from "../lib/gapsApi.js";
 import { DEMO_HANDOVER_ID } from "../lib/mockGaps.js";
 import "../styles/dashboard.css";
 import "../styles/admin.css";
@@ -29,7 +35,7 @@ function moveNavbarGlow(event) {
 
 const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
 
-// A missing flag means the backend didn't say, so allow it (matches demo mode).
+// A missing flag means the backend didn't say, so allow it.
 function allowed(flag) {
   return flag === undefined || flag === null ? true : Boolean(flag);
 }
@@ -98,9 +104,10 @@ export default function CloseGaps() {
   const requestedId = searchParams.get("handover") ?? "";
 
   const [email, setEmail] = useState("");
-  // "loading" | "ready" | "failed"
+  // "loading" | "ready" | "unreachable" (demo data) | "error" (e.g. signed out)
   const [handoverState, setHandoverState] = useState("loading");
   const [handovers, setHandovers] = useState([]);
+  const [handoversError, setHandoversError] = useState("");
 
   const [loaded, setLoaded] = useState({ handoverId: null, gaps: [] });
   // The last failed load. It only applies to the handover and retry it came from,
@@ -126,14 +133,18 @@ export default function CloseGaps() {
   const addInput = useRef(null);
   const answerInput = useRef(null);
 
-  const handover = handovers.find((item) => item.id === requestedId) ?? null;
-  const demo = !handover;
-  const activeId = handover ? handover.id : DEMO_HANDOVER_ID;
+  // Demo data is only used when the backend can't be reached. Otherwise the
+  // requested handover is shown, or the first one if it isn't in the list.
+  const demo = handoverState === "unreachable";
+  const requestedHandover = handovers.find((item) => item.id === requestedId) ?? null;
+  const handover = requestedHandover ?? handovers[0] ?? null;
+  const noHandovers = handoverState === "ready" && handovers.length === 0;
+  const activeId = demo ? DEMO_HANDOVER_ID : handover?.id ?? null;
   // Lets async actions notice that the user switched handovers meanwhile.
   const activeRef = useRef(activeId);
-  const waitingForHandovers = handoverState === "loading" && Boolean(requestedId);
-  const canAnswer = demo || allowed(handover.can_edit);
-  const canAdd = demo || allowed(handover.can_write);
+  const waitingForHandovers = handoverState === "loading";
+  const canAnswer = demo || (handover !== null && allowed(handover.can_edit));
+  const canAdd = demo || (handover !== null && allowed(handover.can_write));
 
   const loadError =
     loadFailure && loadFailure.handoverId === activeId && loadFailure.reloadKey === reloadKey
@@ -152,7 +163,8 @@ export default function CloseGaps() {
   }
 
   const gaps = loaded.handoverId === activeId ? loaded.gaps : [];
-  const loading = !waitingForHandovers && loaded.handoverId !== activeId && !loadError;
+  const loading =
+    activeId !== null && !waitingForHandovers && loaded.handoverId !== activeId && !loadError;
   const openCount = gaps.filter((gap) => gap.status === "open").length;
   const answeredCount = gaps.filter((gap) => gap.status === "answered").length;
   const dismissedCount = gaps.filter((gap) => gap.status === "dismissed").length;
@@ -167,17 +179,22 @@ export default function CloseGaps() {
 
   useEffect(() => {
     const controller = new AbortController();
-    handoverApi("/handovers", { signal: controller.signal })
+    listHandovers({ signal: controller.signal })
       .then((rows) => {
         if (controller.signal.aborted) return;
         setHandovers(Array.isArray(rows) ? rows : []);
         setHandoverState("ready");
       })
-      .catch(() => {
-        // Without a handover list the page keeps working with the demo handover.
+      .catch((error) => {
         if (controller.signal.aborted) return;
         setHandovers([]);
-        setHandoverState("failed");
+        if (error instanceof GapsUnavailableError) {
+          // Backend not reachable: keep the page usable with sample data.
+          setHandoverState("unreachable");
+        } else {
+          setHandoversError(error.message || "Your handovers could not be loaded.");
+          setHandoverState("error");
+        }
       });
     return () => controller.abort();
   }, []);
@@ -187,7 +204,7 @@ export default function CloseGaps() {
   }, [activeId]);
 
   useEffect(() => {
-    if (waitingForHandovers) return undefined;
+    if (waitingForHandovers || activeId === null) return undefined;
     let cancelled = false;
     listGaps(activeId)
       .then((items) => {
@@ -378,6 +395,8 @@ export default function CloseGaps() {
   }
 
   function emptyText() {
+    if (noHandovers) return "You don't have any handovers yet.";
+    if (handoverState === "error") return "Gaps can't be shown until your handovers load.";
     if (!gaps.length) return "No gaps yet. Questions the guide couldn't answer will show up here.";
     if (filter === "open") return "All gaps are closed.";
     if (filter === "answered") return "No answered gaps yet.";
@@ -521,12 +540,18 @@ export default function CloseGaps() {
           <li aria-current="step"><span aria-hidden="true">3</span>Close the gaps</li>
         </ol>
 
-        <p className="admin-sample gaps-sample-note">
-          Sample data: this page shows example gaps from the fictional ExampleCorp and is not
-          connected to the server yet. Changes stay in this tab and reset when you reload.
-        </p>
+        {demo && (
+          <p className="admin-sample gaps-sample-note">
+            Sample data: the server isn't reachable, so this page shows example gaps from the
+            fictional ExampleCorp. Changes stay in this tab and reset when you reload.
+          </p>
+        )}
 
         <div className="cq-status" role="status" aria-live="polite">{message}</div>
+
+        {handoverState === "error" && (
+          <div className="notice notice-error" role="alert">{handoversError}</div>
+        )}
 
         {loadError && (
           <div className="notice notice-error" role="alert">
@@ -541,22 +566,24 @@ export default function CloseGaps() {
               <label htmlFor="gaps-handover">Handover</label>
               <select
                 id="gaps-handover"
-                value={handover ? handover.id : ""}
-                disabled={Boolean(busy) || handoverState === "loading"}
+                value={demo ? DEMO_HANDOVER_ID : handover?.id ?? ""}
+                disabled={Boolean(busy) || handoverState !== "ready" || noHandovers}
                 onChange={(event) => selectHandover(event.target.value)}
               >
-                <option value="">Demo handover</option>
+                {handoverState === "loading" && <option value="">Loading handovers…</option>}
+                {demo && <option value={DEMO_HANDOVER_ID}>Demo handover</option>}
+                {(noHandovers || handoverState === "error") && <option value="">No handovers</option>}
                 {handovers.map((item) => (
                   <option key={item.id} value={item.id}>{item.project_name}</option>
                 ))}
               </select>
-              {handoverState === "failed" && (
-                <small className="gaps-muted">Your handovers couldn't be loaded, so the demo handover is shown.</small>
+              {demo && (
+                <small className="gaps-muted">The server isn't reachable, so the demo handover is shown.</small>
               )}
-              {handoverState === "ready" && requestedId && !handover && (
-                <small className="gaps-muted">That handover isn't available to you, so the demo handover is shown.</small>
+              {handoverState === "ready" && requestedId && !requestedHandover && handover && (
+                <small className="gaps-muted">That handover isn't available to you, so the first one is shown.</small>
               )}
-              {!demo && !canAnswer && (
+              {handover && !demo && !canAnswer && (
                 <small className="gaps-muted">You can read answers. Only the departing team member can answer gaps.</small>
               )}
             </div>
