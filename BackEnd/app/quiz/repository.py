@@ -124,3 +124,58 @@ class QuizRepository:
         for question in questions
       ],
     )
+
+  def get_with_answers(self, quiz_id: UUID) -> dict | None:
+    """A quiz with its correct answers. For grading only: never return this
+    to the browser before the person has submitted."""
+    rows = (
+      self.client.table("quizzes")
+      .select("id, handover_id, title, status, question_count")
+      .eq("id", str(quiz_id))
+      .limit(1)
+      .execute()
+      .data
+    )
+    if not rows:
+      return None
+    questions = (
+      self.client.table("quiz_questions")
+      .select("id, position, prompt, options, correct_index, explanation")
+      .eq("quiz_id", str(quiz_id))
+      .order("position")
+      .execute()
+      .data
+    ) or []
+    return {**rows[0], "questions": questions}
+
+  def save_attempt(
+    self, *, quiz_id: UUID, user_id: str, answers: list[dict], score: int, total: int
+  ) -> dict:
+    """Store one graded attempt. The service role writes it; people can only read their own."""
+    rows = (
+      self.client.table("quiz_attempts")
+      .insert(
+        {
+          "quiz_id": str(quiz_id),
+          "user_id": str(user_id),
+          "answers": answers,
+          "score": score,
+          "total": total,
+        }
+      )
+      .execute()
+      .data
+    )
+    return rows[0]
+
+  def list_attempts(self, quiz_id: UUID, user_id: str) -> list[dict]:
+    """The person's own past attempts at one quiz, newest first."""
+    return (
+      self.client.table("quiz_attempts")
+      .select("id, score, total, completed_at")
+      .eq("quiz_id", str(quiz_id))
+      .eq("user_id", str(user_id))
+      .order("completed_at", desc=True)
+      .execute()
+      .data
+    ) or []
