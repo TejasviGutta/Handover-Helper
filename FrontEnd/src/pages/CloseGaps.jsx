@@ -102,6 +102,8 @@ export default function CloseGaps() {
   const showAdmin = canAccessAdmin(role, isDeparting);
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedId = searchParams.get("handover") ?? "";
+  // Deep link: /close-gaps?handover=<id>&gap=<gap_id> opens that gap directly.
+  const requestedGapId = searchParams.get("gap") ?? "";
 
   const [email, setEmail] = useState("");
   // "loading" | "ready" | "unreachable" (demo data) | "error" (e.g. signed out)
@@ -210,6 +212,18 @@ export default function CloseGaps() {
       .then((items) => {
         if (cancelled) return;
         setLoaded({ handoverId: activeId, gaps: items });
+        const linked = requestedGapId ? items.find((gap) => gap.id === requestedGapId) : null;
+        if (linked) {
+          // Pick the tab that shows the linked gap. Dismissed gaps only appear in All.
+          setFilter(linked.status === "dismissed" ? "all" : linked.status);
+          setSelectedId(linked.id);
+          // In the one-column layout the detail is below the list; move there.
+          if (window.matchMedia("(max-width: 900px)").matches) {
+            requestAnimationFrame(() => detailHeading.current?.focus());
+          }
+          return;
+        }
+        // No link, or the gap isn't in this handover: same as before.
         const first = items.filter((gap) => gap.status === "open").sort(byPriority)[0] ?? null;
         setFilter("open");
         setSelectedId(first?.id ?? [...items].sort(byPriority)[0]?.id ?? null);
@@ -225,7 +239,7 @@ export default function CloseGaps() {
     return () => {
       cancelled = true;
     };
-  }, [activeId, waitingForHandovers, reloadKey]);
+  }, [activeId, waitingForHandovers, reloadKey, requestedGapId]);
 
   useEffect(() => {
     if (addOpen) addInput.current?.focus();
