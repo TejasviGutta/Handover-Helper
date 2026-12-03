@@ -3,4 +3,5 @@ uvicorn[standard]
 pydantic-settings
 supabase
 httpx
+reportlab>=4.4,<6
 pytest

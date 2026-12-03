@@ -1,3 +1,6 @@
+.workflow { box-sizing: border-box; }
+.workflow > :is(p, [role="status"]) { color: #fff; }
+.workflow > [role="alert"] { color: #ffdbe2; }
 .workflow-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 20px; }
 .workflow-form { display: grid; gap: 12px; margin: 14px 0; }
 .workflow-form label { display: grid; gap: 5px; }
@@ -30,3 +33,27 @@
 .workflow-checklist-items label { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
 .workflow .workflow-checklist-items input[type="checkbox"] { width: auto; }
 .workflow-checklist-items .is-done { text-decoration: line-through; opacity: .65; }
+
+.workflow-guide-tools {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 16px;
+  overflow-wrap: anywhere;
+}
+.workflow-guide-tools p { margin: 0; }
+.workflow-guide-progress { display: grid; gap: 6px; font-size: .875rem; }
+.workflow-guide-progress [role="status"] { display: flex; align-items: center; gap: 8px; }
+.workflow-guide-progress progress { width: 100%; height: 10px; accent-color: var(--red); }
+.workflow-guide-spinner {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border: 2px solid #eed9dd;
+  border-top-color: var(--red);
+  border-radius: 50%;
+  animation: workflow-guide-spin .8s linear infinite;
+}
+@keyframes workflow-guide-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .workflow-guide-spinner { animation: none; }
+}

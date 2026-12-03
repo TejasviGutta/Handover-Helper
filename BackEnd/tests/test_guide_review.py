@@ -139,3 +139,16 @@ def test_reject_needs_a_comment(db):
 
 def test_stale_revision_is_rejected(db):
   assert approve(ADMIN, revision=1).status_code == 409
+
+
+def test_manually_edited_draft_can_still_be_submitted_and_approved(db):
+  db.guides[0].update(status="draft", submitted_by=None)
+  editor = make_client(DEPARTING)
+  resource = f"/handovers/{HANDOVER}/guide"
+  saved = editor.put(resource, json={"revision": 2, "content": "Updated manual guide"})
+  assert saved.status_code == 200 and saved.json()["status"] == "draft"
+  submitted = editor.post(resource + "/submit", json={"revision": saved.json()["revision"]})
+  assert submitted.status_code == 200 and submitted.json()["status"] == "in_review"
+  approved = approve(ADMIN, revision=submitted.json()["revision"])
+  assert approved.status_code == 200 and approved.json()["status"] == "approved"
+  assert approved.json()["content"] == "Updated manual guide"
