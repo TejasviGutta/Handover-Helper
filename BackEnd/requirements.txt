@@ -4,3 +4,13 @@ pydantic-settings
 supabase
 httpx
 pytest
+python-multipart
+python-dotenv
+pymupdf
+python-docx
+openpyxl
+presidio-analyzer
+presidio-anonymizer
+chromadb
+sentence-transformers
+openai
