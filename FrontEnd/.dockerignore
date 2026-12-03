@@ -1,0 +1,10 @@
+**
+!package*.json
+!nginx.conf
+!index.html
+!vite.config.js
+!public/
+!public/**
+!src/
+!src/**
+**/.env*
