@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 // Pull in page-switching tools, the same ones the Dashboard uses.
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 // Pull in the ready-made drag-and-drop tool we installed.
 import { useDropzone } from "react-dropzone";
@@ -9,12 +9,7 @@ import { handoverApi } from "../lib/handoverApi.js";
 import { useRole } from "../lib/useRole.js";
 import { canAccessAdmin } from "../lib/roles.js";
 
-import "../styles/dashboard.css";
-import "../styles/admin.css";
-import "../styles/landing.css";
-
-// Pull in the Tailwind classes and brand colors for this page.
-import "./upload.css";
+import { HandoverHeading, HandoverNavbar, StepTracker, workflowCard, workflowMain, workflowPrimary, workflowSecondary } from "../components/HandoverPageChrome.jsx";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
 
@@ -27,16 +22,6 @@ const ACCEPTED_TYPES = {
   "text/csv": [".csv"],
   "text/plain": [".txt"],
 };
-
-const STEPS = ["Gather", "Learn", "Close the gaps"];
-const currentStep = 1;
-
-const PULLED_ITEMS = [
-  "Unfinished work",
-  "Key contacts",
-  "Known problems",
-  "Why past decisions were made",
-];
 
 const STATUS_STYLES = {
   uploading: {
@@ -138,24 +123,6 @@ function UploadIcon({ className }) {
   );
 }
 
-function CheckIcon({ className }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      <circle cx="12" cy="12" r="9" />
-      <path d="M8 12.5l2.5 2.5L16 9.5" />
-    </svg>
-  );
-}
-
 function ArrowIcon({ className }) {
   return (
     <svg
@@ -174,53 +141,6 @@ function ArrowIcon({ className }) {
   );
 }
 
-function StepTracker() {
-  return (
-    <ol
-      aria-label="Handover steps"
-      className="grid grid-cols-3 gap-2 sm:gap-3"
-    >
-      {STEPS.map((label, index) => {
-        const number = index + 1;
-        const isCurrent = number === currentStep;
-
-        return (
-          <li
-            key={label}
-            aria-current={isCurrent ? "step" : undefined}
-            className={`flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs sm:justify-start sm:px-3 sm:text-sm ${
-              isCurrent
-                ? "bg-brand-red font-medium text-white shadow-sm"
-                : "bg-white text-gray-600 shadow-sm"
-            }`}
-          >
-            <span
-              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] ${
-                isCurrent
-                  ? "bg-white/20 text-white"
-                  : "bg-red-50 text-brand-red"
-              }`}
-            >
-              {number}
-            </span>
-            <span className="truncate">{label}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-// Glow that follows the mouse over the top nav (same as the landing page).
-function moveNavbarGlow(event) {
-  if (event.pointerType !== "mouse") return;
-  const bounds = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
-  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
-}
-
-const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
-
 // The page itself.
 export default function UploadPage() {
   const navigate = useNavigate();
@@ -233,7 +153,6 @@ export default function UploadPage() {
   const [projectStatus, setProjectStatus] = useState("Loading handovers…");
   const [files, setFiles] = useState([]);
   const [blocked, setBlocked] = useState([]);
-  const [generateClicked, setGenerateClicked] = useState(false);
 
   const uploadsRef = useRef(new Map());
 
@@ -257,23 +176,6 @@ export default function UploadPage() {
   async function handleSignOut() {
     await supabase.auth.signOut();
     navigate("/");
-  }
-
-  const doneCount = files.filter(
-    (item) => item.status === "done"
-  ).length;
-
-  const canGenerate = projectId !== "" && doneCount > 0;
-
-  // Placeholder until real guide extraction is connected.
-  const checkedCount = 0;
-
-  let generateHint = "";
-
-  if (projectId === "") {
-    generateHint = "Pick a project to continue.";
-  } else if (doneCount === 0) {
-    generateHint = "Upload and index at least one file to continue.";
   }
 
   function updateFile(id, changes) {
@@ -453,10 +355,6 @@ export default function UploadPage() {
     }
   }
 
-  function handleGenerate() {
-    setGenerateClicked(true);
-  }
-
   const {
     getRootProps,
     getInputProps,
@@ -470,43 +368,17 @@ export default function UploadPage() {
 
   return (
     <div className="dash-shell admin-shell upload-page">
-      {/* Top bar, copied from the Dashboard so every page matches.
-          Later this could move into one shared file for all pages. */}
-      {/* Shared in-app nav: same capsule as the landing page. */}
-      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
-        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
-          H<span>H</span>
-        </Link>
-        <div className="landing-nav-group landing-nav-main">
-          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
-          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
-          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
-          {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
-        </div>
-        <div className="landing-nav-group landing-nav-account">
-          {email && <span className="app-nav-email">{email}</span>}
-          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
-            Sign out
-          </button>
-        </div>
-      </nav>
+      <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
 
-      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-        <h1 className="text-2xl font-semibold text-white sm:text-3xl">
-          Gather your work
-        </h1>
-
-        <p className="mt-2 text-sm text-white/80 sm:text-base">
-          Upload the files your replacement will need.
-          We'll turn them into a handover guide.
-        </p>
+      <main className={`upload-main ${workflowMain}`}>
+        <HandoverHeading title="Gather your work">Upload the files your replacement will need.</HandoverHeading>
 
         <div className="mt-6">
-          <StepTracker />
+          <StepTracker currentStep={1} />
         </div>
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
-          <section className="rounded-xl bg-white p-5 shadow-sm sm:p-6">
+        <div className="upload-workspace mt-4">
+          <section className={`upload-card ${workflowCard}`}>
             <div>
               <label
                 htmlFor="project"
@@ -522,7 +394,7 @@ export default function UploadPage() {
                 onChange={(e) =>
                   setProjectId(e.target.value)
                 }
-                className="mt-2 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 focus:border-brand-red focus:outline-none focus:ring-2 focus:ring-red-200"
+                className="workflow-field mt-2 w-full"
               >
                 <option value="" disabled>
                   Select a project
@@ -543,7 +415,7 @@ export default function UploadPage() {
             <div
               {...getRootProps()}
               aria-disabled={!projectId}
-              className={`mt-6 rounded-xl border-2 border-dashed px-6 py-10 text-center transition ${
+              className={`mt-4 rounded-xl border-2 border-dashed px-4 py-3 text-center transition ${
                 !projectId
                   ? "cursor-not-allowed border-gray-300 bg-gray-100"
                   : isDragActive
@@ -553,11 +425,11 @@ export default function UploadPage() {
             >
               <input {...getInputProps()} />
 
-              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg bg-red-50 text-brand-red">
+              <div className="mx-auto flex h-8 w-8 items-center justify-center rounded-lg bg-red-50 text-brand-red">
                 <UploadIcon className="h-5 w-5" />
               </div>
 
-              <p className="mt-4 font-medium text-gray-900">
+              <p className="mt-2 text-sm font-medium text-gray-900">
                 {!projectId
                   ? "Select a project above to upload files."
                   : isDragActive
@@ -565,210 +437,133 @@ export default function UploadPage() {
                   : "Hand off your work. Drop files here or click to browse."}
               </p>
 
-              <p className="mt-2 text-sm text-gray-500">
+              <p className="mt-1 text-xs text-gray-500">
                 PDF, Word (.docx), Excel (.xlsx), CSV,
                 or text (.txt). 20 MB max per file.
               </p>
             </div>
 
-            {blocked.length > 0 && (
-              <div
-                role="alert"
-                className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3"
-              >
-                <p className="text-sm font-medium text-red-800">
-                  Some files weren't added:
-                </p>
+            {(blocked.length > 0 || files.length > 0) && (
+              <div className="upload-results mt-4" tabIndex={0} role="region" aria-label="Upload results">
+                {blocked.length > 0 && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 px-4 py-3"
+                  >
+                    <p className="text-sm font-medium text-red-800">
+                      Some files weren't added:
+                    </p>
 
-                <ul className="mt-1 space-y-1">
-                  {blocked.map((item) => (
-                    <li
-                      key={item.id}
-                      className="text-sm text-red-700"
-                    >
-                      {item.name}: {item.message}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {files.length > 0 && (
-              <div className="mt-8">
-                <h2 className="flex items-center gap-2 text-sm font-medium text-gray-900">
-                  Files
-
-                  <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs text-brand-red">
-                    {files.length}
-                  </span>
-                </h2>
-
-                <ul className="mt-3 divide-y divide-gray-200 rounded-xl border border-gray-200">
-                  {files.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-50 text-brand-red">
-                          <DocIcon className="h-5 w-5" />
-                        </div>
-
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-gray-900">
-                            {item.file.name}
-                          </p>
-
-                          <p className="text-sm text-gray-500">
-                            {formatSize(item.file.size)} ·{" "}
-                            {fileTypeLabel(item.file.name)}
-                          </p>
-
-                          {item.contactsMessage && <p className="mt-1 text-sm text-gray-600">{item.contactsMessage}</p>}
-                          {item.error && (
-                            <p className="mt-1 text-sm text-red-600">
-                              {item.error}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 sm:gap-4">
-                        <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
-                          <p className="text-right text-xs text-gray-500">
-                            {item.progress}%
-                          </p>
-
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
-                            <div
-                              className={`h-full rounded-full transition-all duration-300 ${
-                                item.status === "failed"
-                                  ? "bg-red-500"
-                                  : item.status === "index_failed"
-                                    ? "bg-amber-500"
-                                    : "bg-brand-red"
-                              }`}
-                              style={{
-                                width: `${item.progress}%`,
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        <span
-                          className={`w-24 shrink-0 rounded-full px-2.5 py-1 text-center text-xs font-medium ${
-                            STATUS_STYLES[item.status].className
-                          }`}
+                    <ul className="mt-1 space-y-1">
+                      {blocked.map((item) => (
+                        <li
+                          key={item.id}
+                          className="text-sm text-red-700"
                         >
-                          {STATUS_STYLES[item.status].label}
-                        </span>
+                          {item.name}: {item.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
-                        {item.status === "done" &&
-                          item.documentId && (
+                {files.length > 0 && (
+                  <div className={blocked.length > 0 ? "mt-3" : undefined}>
+                    <h2 className="flex items-center gap-2 text-sm font-medium text-gray-900">
+                      Files
+
+                      <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs text-brand-red">
+                        {files.length}
+                      </span>
+                    </h2>
+
+                    <ul className="mt-3 divide-y divide-gray-200 rounded-xl border border-gray-200">
+                      {files.map((item) => (
+                        <li
+                          key={item.id}
+                          className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-50 text-brand-red">
+                              <DocIcon className="h-5 w-5" />
+                            </div>
+
+                            <div className="min-w-0">
+                              <p className="truncate font-medium text-gray-900">
+                                {item.file.name}
+                              </p>
+
+                              <p className="text-sm text-gray-500">
+                                {formatSize(item.file.size)} ·{" "}
+                                {fileTypeLabel(item.file.name)}
+                              </p>
+
+                              {item.contactsMessage && <p className="mt-1 text-sm text-gray-600">{item.contactsMessage}</p>}
+                              {item.error && (
+                                <p className="mt-1 text-sm text-red-600">
+                                  {item.error}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 sm:gap-4">
+                            <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
+                              <p className="text-right text-xs text-gray-500">
+                                {item.progress}%
+                              </p>
+
+                              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200">
+                                <div
+                                  className={`h-full rounded-full transition-all duration-300 ${
+                                    item.status === "failed"
+                                      ? "bg-red-500"
+                                      : item.status === "index_failed"
+                                        ? "bg-amber-500"
+                                        : "bg-brand-red"
+                                  }`}
+                                  style={{
+                                    width: `${item.progress}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <span
+                              className={`w-24 shrink-0 rounded-full px-2.5 py-1 text-center text-xs font-medium ${
+                                STATUS_STYLES[item.status].className
+                              }`}
+                            >
+                              {STATUS_STYLES[item.status].label}
+                            </span>
+
                             <button
                               type="button"
-                              onClick={() =>
-                                navigate("/learn", {
-                                  state: {
-                                    documentId:
-                                      item.documentId,
-                                    filename:
-                                      item.file.name,
-                                  },
-                                })
-                              }
-                              className="shrink-0 rounded-lg bg-brand-red px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-red-dark"
+                              disabled={item.deleting}
+                              onClick={() => removeFile(item.id)}
+                              className={`shrink-0 ${workflowSecondary}`}
                             >
-                              Open Learn
+                              {item.deleting ? "Deleting..." : item.documentId ? "Delete" : "Remove"}
                             </button>
-                          )}
-
-                         <button
-                          type="button"
-                          disabled={item.deleting}
-                          onClick={() => removeFile(item.id)}
-                          className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-60"
-                        >
-                          {item.deleting
-                            ? "Deleting…"
-                            : item.documentId
-                              ? "Delete"
-                              : "Remove"}
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
 
-            <div className="mt-8 flex flex-col gap-3 border-t border-gray-200 pt-6 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
-              {generateHint && (
-                <p className="text-sm text-gray-500">
-                  {generateHint}
-                </p>
-              )}
-
-              <button
-                type="button"
-                onClick={handleGenerate}
-                disabled={!canGenerate}
-                className={`flex items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-sm font-medium transition ${
-                  canGenerate
-                    ? "bg-brand-red text-white hover:bg-brand-red-dark"
-                    : "cursor-not-allowed bg-gray-200 text-gray-500"
-                }`}
+            <div className="mt-4 flex justify-end border-t border-gray-200 pt-3">
+              <Link
+                to="/learn"
+                className={workflowPrimary}
               >
-                Generate handover guide
+                Learn
                 <ArrowIcon className="h-4 w-4" />
-              </button>
+              </Link>
             </div>
-
-            {generateClicked && canGenerate && (
-              <p className="mt-3 text-sm text-green-700 sm:text-right">
-                Guide generation is not connected yet.
-                Your {doneCount} indexed{" "}
-                {doneCount === 1 ? "document is" : "documents are"} ready
-                for the next processing step.
-              </p>
-            )}
           </section>
-
-          <aside className="h-fit self-start rounded-xl bg-white p-5 shadow-sm">
-            <h2 className="text-sm font-semibold text-gray-900">
-              What we'll pull from your files
-            </h2>
-
-            <p className="mt-2 text-xs text-gray-500">
-              These items will be verified when guide extraction
-              is connected.
-            </p>
-
-            <ul className="mt-4 space-y-3">
-              {PULLED_ITEMS.map((item, index) => {
-                const isChecked = index < checkedCount;
-
-                return (
-                  <li
-                    key={item}
-                    className={`flex items-center gap-3 text-sm ${
-                      isChecked
-                        ? "text-gray-900"
-                        : "text-gray-500"
-                    }`}
-                  >
-                    {isChecked ? (
-                      <CheckIcon className="h-5 w-5 shrink-0 text-green-600" />
-                    ) : (
-                      <DocIcon className="h-5 w-5 shrink-0 text-gray-300" />
-                    )}
-
-                    {item}
-                  </li>
-                );
-              })}
-            </ul>
-          </aside>
         </div>
       </main>
     </div>

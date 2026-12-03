@@ -130,19 +130,27 @@ def conversation_messages(conversation_id: UUID, document_id: UUID, user=Depends
 @router.post('/conversations/{conversation_id}/ask')
 async def ask_conversation(conversation_id: UUID, request: MemoryAskRequest, user=Depends(get_current_user)):
     await run_in_threadpool(_conversation, conversation_id, request.document_id, user)
+    if not request.question.strip():
+        raise HTTPException(422, "Enter a question.")
     try:
+        safe_question = await run_in_threadpool(_safe_chat_text, request.question.strip())
         existing = await run_in_threadpool(_messages, conversation_id, request.request_id)
         if existing:
             if len(existing) != 2: raise RuntimeError('Incomplete exchange')
+            if existing[0]["content"] != safe_question:
+                raise HTTPException(409, "That retry belongs to a different question. Send again to start a new exchange.")
             return {'messages': existing}
-        safe_question = await run_in_threadpool(_safe_chat_text, request.question.strip())
         if not safe_question.strip(): raise ValueError('Empty question')
         history = await run_in_threadpool(_messages, conversation_id, None, 6)
+    except HTTPException:
+        raise
     except Exception as error:
         logger.warning('Learn history or redaction unavailable')
         raise HTTPException(503, 'Unable to prepare conversation safely. Please retry.') from error
     try:
-        chunks = await run_in_threadpool(search_redacted_document, safe_question, str(request.document_id), request.top_k)
+        previous_questions = [item["content"][:280] for item in history if item["role"] == "user"]
+        query = "\n".join([safe_question, *previous_questions[-2:]])
+        chunks = await run_in_threadpool(search_redacted_document, query, str(request.document_id), request.top_k)
     except Exception as error:
         raise HTTPException(503, 'Document search is temporarily unavailable.') from error
     if not chunks:
@@ -152,8 +160,8 @@ async def ask_conversation(conversation_id: UUID, request: MemoryAskRequest, use
         safe_answer = await run_in_threadpool(_safe_chat_text, answer)
         if not safe_answer.strip() or len(safe_answer) > 20000: raise ValueError('Invalid answer')
     except Exception as error:
-        logger.warning('Learn model or redaction unavailable')
-        raise HTTPException(503, 'Unable to generate and safely save an answer. Please retry.') from error
+        logger.warning('Learn model or redaction unavailable (%s)', type(error).__name__)
+        raise HTTPException(503, 'The answer could not be generated. No exchange was saved.') from error
     sources = [{'filename': 'Document', 'location': str(c['location'])} for c in chunks]
     # Recheck permission after the potentially long model call.
     await run_in_threadpool(_conversation, conversation_id, request.document_id, user)
@@ -164,12 +172,27 @@ async def ask_conversation(conversation_id: UUID, request: MemoryAskRequest, use
             'p_question': safe_question, 'p_answer': safe_answer, 'p_sources': sources,
         }).execute())
         if len(result.data or []) != 2: raise RuntimeError('Incomplete save')
-        return {'messages': result.data}
+        messages = result.data
     except Exception as error:
         if getattr(error, 'code', None) == '42501':
             raise HTTPException(404, 'Conversation not found.') from None
         logger.warning('Learn exchange save failed')
-        raise HTTPException(503, 'Could not confirm the exchange was saved. Retry the same question.') from error
+        raise HTTPException(502, 'The save could not be confirmed. Retry to recover the exchange.') from error
+
+    if messages[0]["content"] != safe_question:
+        raise HTTPException(409, "That retry belongs to a different question. Reload the conversation to see the saved exchange.")
+    # The exchange is already committed. A title failure must not turn it into a failed send.
+    title = " ".join(messages[0]["content"].split())[:80]
+    try:
+        renamed = await run_in_threadpool(lambda: get_client().table("learn_conversations")
+            .update({"title": title}).eq("id", str(conversation_id))
+            .eq("owner_id", str(user.id)).eq("document_id", str(request.document_id))
+            .eq("title", "New conversation").execute())
+        if renamed.data:
+            return {"messages": messages, "title": title}
+    except Exception:
+        logger.warning("Learn conversation title update failed")
+    return {"messages": messages}
 
 
 def _authorized_document(document_id: UUID, user) -> dict:
@@ -194,7 +217,7 @@ def list_learn_documents(user=Depends(get_current_user)):
         result = (
             get_client()
             .table("documents")
-            .select("id, original_name, file_type, uploaded_by, handover_id, status")
+            .select("id, original_name, file_type, uploaded_by, handover_id, status, created_at")
             .eq("status", "redacted")
         )
         if user.role != "admin":
@@ -212,6 +235,7 @@ def list_learn_documents(user=Depends(get_current_user)):
             items.append({
                 "id": str(record["id"]),
                 "filename": record["original_name"],
+                "uploaded_at": record.get("created_at"),
                 "type": str(record.get("file_type") or "").lstrip(".").upper() or "DOC",
                 "indexing_status": "indexed" if indexed else "not_indexed",
             })

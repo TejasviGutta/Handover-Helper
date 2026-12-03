@@ -39,20 +39,32 @@ def test_create_and_list_conversations_scoped_to_user_and_document():
 
 def test_followup_saves_only_redacted_pair_and_restores_messages():
     db = MagicMock()
-    db.rpc.return_value.execute.return_value.data = PAIR
+    db.rpc.return_value.execute.return_value.data = [{**PAIR[0], 'content': 'safe question'}, PAIR[1]]
     history = [{'role': 'user', 'content': 'Previous question'}, {'role': 'assistant', 'content': 'Previous answer'}]
     with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', side_effect=[[], history, PAIR]), patch('app.routers.learn._safe_chat_text', side_effect=['safe question', 'safe answer']), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS) as search, patch('app.routers.learn.answer_with_context', return_value='raw answer') as model, patch('app.routers.learn.get_client', return_value=db):
         assert post(c).status_code == 200
         assert c.get(f'/learn/conversations/{CONV}/messages', params={'document_id': DOC}).json()['messages'] == PAIR
     assert model.call_args.args == ('safe question', CHUNKS, history)
-    assert search.call_args.args[0] == 'safe question'
+    assert search.call_args.args[0] == 'safe question\nPrevious question'
     assert db.rpc.call_args.args[1]['p_question'] == 'safe question'
     assert db.rpc.call_args.args[1]['p_answer'] == 'safe answer'
 
 
 def test_retry_returns_saved_pair_without_model():
-    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=PAIR), patch('app.routers.learn.answer_with_context') as model:
+    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=PAIR), patch('app.routers.learn._safe_chat_text', return_value='Question'), patch('app.routers.learn.answer_with_context') as model:
         assert post(c).json()['messages'] == PAIR
+        model.assert_not_called()
+
+
+def test_reused_request_id_cannot_return_answer_to_different_question():
+    with (
+        TestClient(app) as client,
+        patch('app.routers.learn._conversation'),
+        patch('app.routers.learn._messages', return_value=PAIR),
+        patch('app.routers.learn._safe_chat_text', return_value='Different question'),
+        patch('app.routers.learn.answer_with_context') as model,
+    ):
+        assert post(client).status_code == 409
         model.assert_not_called()
 
 
@@ -85,7 +97,7 @@ def test_model_and_save_failures_do_not_return_success():
     with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn._safe_chat_text', side_effect=lambda text: text), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS), patch('app.routers.learn.answer_with_context', side_effect=RuntimeError('model')):
         assert post(c).status_code == 503
     with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn._safe_chat_text', side_effect=lambda text: text), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS), patch('app.routers.learn.answer_with_context', return_value='answer'), patch('app.routers.learn.get_client', return_value=db):
-        assert post(c).status_code == 503
+        assert post(c).status_code == 502
 
 
 def test_redaction_failure_never_calls_model():

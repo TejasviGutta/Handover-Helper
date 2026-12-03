@@ -497,6 +497,7 @@ export default function CreateQuiz() {
         <div className="landing-nav-group landing-nav-main">
           <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
           <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
+          <NavLink to="/learn" className={navClass}>Learn</NavLink>
           <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
           {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
         </div>

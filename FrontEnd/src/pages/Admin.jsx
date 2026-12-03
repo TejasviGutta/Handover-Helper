@@ -317,6 +317,7 @@ export default function Admin() {
           <NavLink to="/upload" className={navClass}>
             Upload Files
           </NavLink>
+          <NavLink to="/learn" className={navClass}>Learn</NavLink>
           <NavLink to="/create-quiz" className={navClass}>
             Quizzes
           </NavLink>

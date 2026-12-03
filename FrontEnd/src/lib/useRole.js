@@ -1,35 +1,28 @@
-import { useEffect, useState } from "react";
+import { createContext, createElement, useContext, useEffect, useState } from "react";
 import { supabase } from "./supabaseClient.js";
 
 // Escape % and _ so an email is matched exactly by ilike.
 const escapeLike = (value) => value.replace(/[\\%_]/g, "\\$&");
+const emptyRole = { user: null, role: null, isDeparting: false };
+const RoleContext = createContext(null);
 
 // Looks up the signed-in user, their role, and whether they are the
 // departing employee on any handover.
 // status: "loading" | "signed-out" | "ready"
-export function useRole() {
-  const [state, setState] = useState({
-    status: "loading",
-    user: null,
-    role: null,
-    isDeparting: false,
-  });
+export function RoleProvider({ children }) {
+  const [state, setState] = useState({ ...emptyRole, status: "loading" });
 
   useEffect(() => {
-    let cancelled = false;
+    let revision = 0;
+    let accountId;
+    let timer;
 
-    async function load() {
+    async function load(userId, currentRevision) {
       const { data } = await supabase.auth.getUser();
       const user = data?.user ?? null;
-      if (!user) {
-        if (!cancelled) {
-          setState({
-            status: "signed-out",
-            user: null,
-            role: null,
-            isDeparting: false,
-          });
-        }
+      if (revision !== currentRevision) return;
+      if (user?.id !== userId) {
+        setState({ ...emptyRole, status: "signed-out" });
         return;
       }
 
@@ -60,14 +53,36 @@ export function useRole() {
         }
       }
 
-      if (!cancelled) setState({ status: "ready", user, role, isDeparting });
+      if (revision === currentRevision) setState({ status: "ready", user, role, isDeparting });
     }
 
-    load();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextId = session?.user?.id ?? null;
+      if (nextId === accountId) return;
+      accountId = nextId;
+      const currentRevision = ++revision;
+      clearTimeout(timer);
+      setState({ ...emptyRole, status: nextId ? "loading" : "signed-out" });
+      if (nextId) {
+        // Supabase calls run after the auth callback releases its lock.
+        timer = setTimeout(() => {
+          load(nextId, currentRevision).catch(() => {
+            if (revision === currentRevision) setState({ ...emptyRole, status: "signed-out" });
+          });
+        }, 0);
+      }
+    });
+
     return () => {
-      cancelled = true;
+      revision += 1;
+      clearTimeout(timer);
+      subscription.unsubscribe();
     };
   }, []);
 
-  return state;
+  return createElement(RoleContext.Provider, { value: state }, children);
+}
+
+export function useRole() {
+  return useContext(RoleContext);
 }
