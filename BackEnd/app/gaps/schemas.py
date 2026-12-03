@@ -62,3 +62,15 @@ class GapRecorded(BaseModel):
     gap: GapOut
     # False when the question already existed and times_asked was increased.
     created: bool
+
+
+class GapWithProject(GapOut):
+    """A gap in the cross-handover list (GET /gaps)."""
+
+    project_name: str
+
+
+class AllGapsList(BaseModel):
+    gaps: list[GapWithProject]
+    # Totals across every accessible handover, independent of status and limit.
+    counts: GapCounts
