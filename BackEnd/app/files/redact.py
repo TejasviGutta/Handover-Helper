@@ -233,3 +233,20 @@ def redact_text(text):
     name_parts.clear()
 
     return cleaned, summary
+
+
+def redact_sensitive_text(text: str, *, redact=redact_text) -> str:
+    """Redact PII and common credential forms; never return original on failure.
+
+    Collapse entity labels because their numbering is local to one redaction call.
+    """
+    text = re.sub(
+        r"""(?im)\b(password|passphrase|passwd|(?:client[_ -]?)?secret|api[_ -]?key|(?:access[_ -]?|refresh[_ -]?)?token|authorization|connection[_ -]?string)["']?\s*(?:[:=]|\bis\b)\s*[^\r\n]+""",
+        r'\1=[SECRET]', text,
+    )
+    text = re.sub(r'(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)', '[SECRET]', text)
+    text = re.sub(r'\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[A-Z0-9]{16})\b', '[SECRET]', text)
+    text = re.sub(r'(?i)\bBearer\s+\S+', 'Bearer [SECRET]', text)
+    text = re.sub(r'\b(?:sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b', '[SECRET]', text)
+    safe, _ = redact(text)
+    return re.sub(r'\[([A-Z_]+)_\d+\]', '[REDACTED]', safe)

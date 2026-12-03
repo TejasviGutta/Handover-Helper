@@ -15,6 +15,7 @@ export async function handoverApi(path, options = {}) {
     signal: options.signal,
   });
   if (response.status === 404 && options.allowMissing) return null;
+  if (response.ok && options.download) return response;
   const result = await response.json().catch(() => null);
   if (!response.ok) {
     throw new Error(typeof result?.detail === "string" ? result.detail : `Request failed (${response.status}).`);

@@ -1,4 +1,3 @@
-import { HandoverNavbar } from "../components/HandoverPageChrome.jsx";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
@@ -6,9 +5,9 @@ import { handoverApi as api } from "../lib/handoverApi.js";
 import { useRole } from "../lib/useRole.js";
 import { canAccessAdmin } from "../lib/roles.js";
 import ContactsMap from "../components/ContactsMap.jsx";
-import "../styles/dashboard.css";
+import GuideGeneration from "../components/GuideGeneration.jsx";
+import { HandoverNavbar, workflowMain, workflowPrimary, workflowSecondary } from "../components/HandoverPageChrome.jsx";
 import "../styles/handover-workflow.css";
-import "../styles/landing.css";
 
 const statuses = {
   draft: "Draft",
@@ -73,10 +72,10 @@ export default function HandoverWorkflow() {
   const handover = handovers.find(({ id }) => id === handoverId);
 
   return (
-    <div className="dash-shell">
+    <div className="dash-shell admin-shell">
       <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
-      <main className="dash-main workflow">
-        <h1>{handover?.project_name ?? "Handover"}</h1>
+      <main className={`workflow ${workflowMain}`}>
+        <h1 className="m-0 text-2xl font-semibold text-white sm:text-3xl">{handover?.project_name ?? "Handover"}</h1>
         {loading && <p role="status">Loading handover…</p>}
         {error && <p role="alert">{error}</p>}
         {!loading && !error && !account && (
@@ -237,7 +236,7 @@ function HandoverDetails({ handover, account }) {
                   Details
                   <textarea name="details" maxLength={10000} rows={3} />
                 </label>
-                <button className="dash-btn" disabled={busy}>
+                <button className={workflowPrimary} disabled={busy}>
                   Record decision
                 </button>
               </form>
@@ -260,6 +259,12 @@ function HandoverDetails({ handover, account }) {
           </section>
           <section className="dash-card">
             <h2>Handover Guide</h2>
+            <GuideGeneration
+              base={base}
+              canGenerate={canEdit && loaded}
+              approved={guide?.status === "approved"}
+              onLoadContent={editable && !busy ? setContent : undefined}
+            />
             {guide && (
               <p>
                 <span className="dash-tag">{statuses[guide.status]}</span>
@@ -292,13 +297,13 @@ function HandoverDetails({ handover, account }) {
                   />
                 </label>
                 <div className="workflow-actions">
-                  <button className="dash-btn" disabled={busy}>
+                  <button className={workflowPrimary} disabled={busy}>
                     Save draft
                   </button>
                   {guide && (
                     <button
                       type="button"
-                      className="dash-btn"
+                      className={workflowSecondary}
                       disabled={busy || content.trim() !== guide.content}
                       onClick={() =>
                         changeGuide(
@@ -336,7 +341,7 @@ function HandoverDetails({ handover, account }) {
                     {canReview && guide.submitted_by !== account.id && (
                       <button
                         type="button"
-                        className="dash-btn"
+                        className={workflowSecondary}
                         disabled={busy || !comment.trim()}
                         onClick={() =>
                           changeGuide(
@@ -357,7 +362,7 @@ function HandoverDetails({ handover, account }) {
                     {canApprove && (
                       <button
                         type="button"
-                        className="dash-btn"
+                        className={workflowSecondary}
                         disabled={busy}
                         onClick={() =>
                           changeGuide(
@@ -414,7 +419,7 @@ function HandoverDetails({ handover, account }) {
                 {canEdit && (
                   <button
                     type="button"
-                    className="dash-btn"
+                    className={workflowSecondary}
                     disabled={busy}
                     onClick={() => removeItem(item)}
                   >
@@ -434,7 +439,7 @@ function HandoverDetails({ handover, account }) {
                   onChange={(event) => setNewItem(event.target.value)}
                 />
               </label>
-              <button className="dash-btn" disabled={busy || !newItem.trim()}>
+              <button className={workflowSecondary} disabled={busy || !newItem.trim()}>
                 Add item
               </button>
             </form>

@@ -16,7 +16,7 @@ from app.auth import get_current_user
 from app.documents.indexing import index_document_from_supabase
 from app.files.downloads import access_reason, get_document
 from app.files.storage import get_client
-from app.files.redact import redact_text
+from app.files.redact import redact_sensitive_text, redact_text
 from app.permissions import accessible_handover_ids, handover_access, require_write_access
 from app.gaps.service import TABLE, normalize_question, record_gap
 from app.gaps.schemas import QUESTION_MAX_LENGTH
@@ -54,21 +54,7 @@ class MemoryAskRequest(AskRequest):
 
 
 def _safe_chat_text(text: str) -> str:
-    """Redact PII and common credential forms; never return original on failure.
-
-    Collapse all entity labels because numbering is local to a redaction call and
-    must not be confused with labels in other messages or document excerpts.
-    """
-    text = re.sub(
-        r"""(?im)\b(password|passphrase|passwd|(?:client[_ -]?)?secret|api[_ -]?key|(?:access[_ -]?|refresh[_ -]?)?token|authorization|connection[_ -]?string)["']?\s*(?:[:=]|\bis\b)\s*[^\r\n]+""",
-        r'\1=[SECRET]', text,
-    )
-    text = re.sub(r'(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)', '[SECRET]', text)
-    text = re.sub(r'\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[A-Z0-9]{16})\b', '[SECRET]', text)
-    text = re.sub(r'(?i)\bBearer\s+\S+', 'Bearer [SECRET]', text)
-    text = re.sub(r'\b(?:sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b', '[SECRET]', text)
-    safe, _ = redact_text(text)
-    return re.sub(r'\[([A-Z_]+)_\d+\]', '[REDACTED]', safe)
+    return redact_sensitive_text(text, redact=redact_text)
 
 
 def _handover(document, user):
