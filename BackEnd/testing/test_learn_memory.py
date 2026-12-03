@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from app.auth import get_current_user
 from app.main import app
@@ -168,7 +169,7 @@ def test_human_evidence_scopes_answers_to_authorized_handover():
 
 def test_technical_failure_and_denied_request_never_record_gap():
     from fastapi import HTTPException
-    with (TestClient(app) as client, patch("app.routers.learn.record_gap") as record,
+    with (TestClient(app) as client, patch("app.routers.learn.get_client") as db,
           patch("app.routers.learn._conversation", return_value={}) as access,
           patch("app.routers.learn._messages", return_value=[]),
           patch("app.routers.learn._safe_chat_text", side_effect=lambda text: text),
@@ -177,4 +178,36 @@ def test_technical_failure_and_denied_request_never_record_gap():
         assert post(client).status_code == 503
         access.side_effect = HTTPException(404)
         assert post(client).status_code == 404
-        record.assert_not_called()
+        db.assert_not_called()
+
+
+@pytest.mark.parametrize(("status", "member_role", "expected_rpc"), [
+    ("insufficient_information", "contributor", "save_learn_exchange_with_gap"),
+    ("insufficient_information", "viewer", "save_learn_exchange"),
+    ("out_of_scope", "contributor", "save_learn_exchange"),
+    ("answered", "contributor", "save_learn_exchange"),
+])
+def test_gap_intent_uses_the_atomic_rpc_only_for_eligible_questions(status, member_role, expected_rpc):
+    handover_id = str(uuid4())
+    handover = {"id": handover_id, "member_role": member_role}
+    saved = [dict(PAIR[0], content="Safe  question"), PAIR[1]]
+    db = MagicMock()
+    db.rpc.return_value.execute.return_value.data = saved
+    with (TestClient(app) as client,
+          patch("app.routers.learn._conversation", return_value={}),
+          patch("app.routers.learn._messages", return_value=[]),
+          patch("app.routers.learn._safe_chat_text", side_effect=["Safe  question", "Answer"]),
+          patch("app.routers.learn.search_redacted_document", return_value=CHUNKS),
+          patch("app.routers.learn._handover", return_value=handover),
+          patch("app.routers.learn._grounded_answer", return_value=(LearnAnswer(status, "Answer"), CHUNKS)),
+          patch("app.routers.learn.get_client", return_value=db)):
+        assert post(client).status_code == 200
+    name, payload = db.rpc.call_args.args
+    assert name == expected_rpc
+    assert payload["p_question"] == "Safe  question"
+    if name == "save_learn_exchange_with_gap":
+        assert payload["p_gap_handover"] == handover_id
+        assert payload["p_gap_question"] == "Safe question"
+        assert payload["p_normalized_question"] == "safe question"
+    else:
+        assert "p_gap_handover" not in payload

@@ -2,7 +2,7 @@
 
 import logging
 import re
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -18,7 +18,7 @@ from app.files.downloads import access_reason, get_document
 from app.files.storage import get_client
 from app.files.redact import redact_sensitive_text, redact_text
 from app.permissions import accessible_handover_ids, handover_access, require_write_access
-from app.gaps.service import TABLE, normalize_question, record_gap
+from app.gaps.service import TABLE, clean_question, normalize_question
 from app.gaps.schemas import QUESTION_MAX_LENGTH
 
 logger = logging.getLogger(__name__)
@@ -213,23 +213,30 @@ async def ask_conversation(conversation_id: UUID, request: MemoryAskRequest, use
         logger.warning('Learn model or redaction unavailable (%s)', type(error).__name__)
         raise HTTPException(503, 'The answer could not be generated. No exchange was saved.') from error
     sources = [{"filename": c.get("filename", "Document"), "location": c["location"]} for c in chunks] if response.status == "answered" else []
-    claim = None
-    if response.status == "insufficient_information" and _recordable(handover, user, safe_question):
-        # The existing RPC returns the winning pair even to concurrent duplicate callers.
-        claim = {"gap_claim": str(uuid4())}
-        sources = [claim]
     # Recheck permission after the potentially long model call.
     current_document = await run_in_threadpool(_conversation, conversation_id, request.document_id, user)
+    current_access = None
     if handover:
         current_access = await run_in_threadpool(_handover, current_document, user)
         if not current_access or current_access["id"] != handover["id"]:
             raise HTTPException(404, "Handover no longer available.")
+    params = {
+        "p_conversation": str(conversation_id), "p_owner": str(user.id),
+        "p_document": str(request.document_id), "p_request": str(request.request_id),
+        "p_question": safe_question, "p_answer": safe_answer,
+    }
+    rpc = "save_learn_exchange"
+    if response.status == "insufficient_information" and _recordable(current_access, user, safe_question):
+        rpc = "save_learn_exchange_with_gap"
+        params.update(
+            p_gap_handover=str(current_access["id"]),
+            p_gap_question=clean_question(safe_question),
+            p_normalized_question=normalize_question(safe_question),
+        )
+    if rpc == "save_learn_exchange":
+        params["p_sources"] = sources
     try:
-        result = await run_in_threadpool(lambda: get_client().rpc('save_learn_exchange', {
-            'p_conversation': str(conversation_id), 'p_owner': str(user.id),
-            'p_document': str(request.document_id), 'p_request': str(request.request_id),
-            'p_question': safe_question, 'p_answer': safe_answer, 'p_sources': sources,
-        }).execute())
+        result = await run_in_threadpool(lambda: get_client().rpc(rpc, params).execute())
         if len(result.data or []) != 2: raise RuntimeError('Incomplete save')
         messages = result.data
     except Exception as error:
@@ -240,19 +247,6 @@ async def ask_conversation(conversation_id: UUID, request: MemoryAskRequest, use
 
     if messages[0]["content"] != safe_question:
         raise HTTPException(409, "That retry belongs to a different question. Reload the conversation to see the saved exchange.")
-    if claim and messages[1].get("sources") == [claim]:
-        try:
-            current = await run_in_threadpool(_authorized_document, request.document_id, user)
-            permitted = await run_in_threadpool(_handover, current, user)
-            if permitted and permitted["id"] == handover["id"] and _recordable(permitted, user, safe_question):
-                await run_in_threadpool(record_gap, get_client(), permitted["id"], safe_question, user.id)
-                notice = [{"gap_recorded": True, "handover_id": str(permitted["id"])}]
-                messages[1]["sources"] = notice
-                await run_in_threadpool(lambda: get_client().table("learn_messages")
-                    .update({"sources": notice}).eq("id", messages[1]["id"])
-                    .eq("conversation_id", str(conversation_id)).execute())
-        except Exception as error:
-            logger.warning("Learn gap recording or receipt failed (%s)", type(error).__name__)
     # The exchange is already committed. A title failure must not turn it into a failed send.
     title = " ".join(messages[0]["content"].split())[:80]
     try:
