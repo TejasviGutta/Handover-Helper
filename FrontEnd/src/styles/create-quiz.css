@@ -7,6 +7,73 @@
   max-width: 1024px;
 }
 
+.quiz-main {
+  box-sizing: border-box;
+}
+
+.quiz-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: fit-content;
+  margin: 20px 0 0;
+  padding: 4px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.quiz-tabs a {
+  padding: 8px 14px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.quiz-tabs a:hover {
+  background: #efebfa;
+}
+
+.quiz-tabs a[aria-current="page"] {
+  color: #fff;
+  background: #5236ab;
+}
+
+.quiz-main > .cq-layout,
+.quiz-main > .cq-preview,
+.quiz-main > .cq-status:not(:empty) {
+  margin-top: 16px;
+}
+
+.quiz-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quiz-saved-field {
+  margin-bottom: 12px;
+}
+
+.quiz-result-list {
+  padding: 0;
+  list-style: none;
+}
+
+.quiz-result-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.quiz-result-list time {
+  color: var(--muted);
+}
+
 .cq-main > .dash-sub {
   margin-bottom: 24px;
 }
@@ -51,6 +118,30 @@
 .cq-steps li[aria-current="step"] span {
   color: #fff;
   background: rgb(255 255 255 / 20%);
+}
+
+/* Step links look the same as plain steps; only hover and keyboard focus
+   show that they are links. */
+.cq-steps li > a {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 6px;
+}
+
+.cq-steps li > a:hover {
+  color: #5236ab;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.cq-steps li > a:focus-visible {
+  outline: 2px solid #5236ab;
+  outline-offset: 4px;
 }
 
 .cq-status:not(:empty) {
@@ -371,6 +462,12 @@
     text-align: center;
   }
 
+  .cq-steps li > a {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+
   .cq-settings {
     grid-template-columns: 1fr;
   }
@@ -382,4 +479,20 @@
   .cq-actions > button:first-child {
     margin-right: 0;
   }
+}
+
+.cq-main .cq-link-button {
+  display: inline-block;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #fff;
+  text-decoration: none;
+  background: #e31937;
+  border-radius: 8px;
+}
+
+.cq-main .cq-link-button:hover {
+  background: #c0142f;
 }

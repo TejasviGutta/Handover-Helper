@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { handoverApi as api } from "../lib/handoverApi.js";
-import "../styles/dashboard.css";
+import { useRole } from "../lib/useRole.js";
+import { canAccessAdmin } from "../lib/roles.js";
+import ContactsMap from "../components/ContactsMap.jsx";
+import GuideGeneration from "../components/GuideGeneration.jsx";
+import { HandoverNavbar, workflowMain, workflowPrimary, workflowSecondary } from "../components/HandoverPageChrome.jsx";
 import "../styles/handover-workflow.css";
 
 const statuses = {
@@ -14,6 +18,10 @@ const statuses = {
 
 export default function HandoverWorkflow() {
   const { handoverId } = useParams();
+  const navigate = useNavigate();
+  const { role, isDeparting } = useRole();
+  const showAdmin = canAccessAdmin(role, isDeparting);
+  const [email, setEmail] = useState("");
   const [account, setAccount] = useState(null);
   const [handovers, setHandovers] = useState([]);
   const [error, setError] = useState("");
@@ -23,7 +31,8 @@ export default function HandoverWorkflow() {
     let active = true;
     async function load() {
       try {
-        const { data: sessionData, error: authError } = await supabase.auth.getSession();
+        const { data: sessionData, error: authError } =
+          await supabase.auth.getSession();
         if (authError) throw authError;
         if (!sessionData.session) return;
         const [user, visible] = await Promise.all([
@@ -40,24 +49,51 @@ export default function HandoverWorkflow() {
       }
     }
     load();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getUser().then(({ data }) => {
+      if (active) setEmail(data.user?.email ?? "");
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSignOut() {
+    await supabase.auth.signOut();
+    navigate("/");
+  }
 
   const handover = handovers.find(({ id }) => id === handoverId);
 
   return (
-    <div className="dash-shell">
-      <header className="dash-top">
-        <div className="dash-brand"><span className="dash-mark" aria-hidden="true" />Handover Helper</div>
-        <Link to="/dashboard" className="dash-btn">Dashboard</Link>
-      </header>
-      <main className="dash-main workflow">
-        <h1>{handover?.project_name ?? "Handover"}</h1>
+    <div className="dash-shell admin-shell">
+      <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
+      <main className={`workflow ${workflowMain}`}>
+        <h1 className="m-0 text-2xl font-semibold text-white sm:text-3xl">{handover?.project_name ?? "Handover"}</h1>
         {loading && <p role="status">Loading handover…</p>}
         {error && <p role="alert">{error}</p>}
-        {!loading && !error && !account && <p><Link to="/login">Sign in</Link> to open your handovers.</p>}
-        {!loading && !error && account && !handover && <p>This handover isn’t available to your account.</p>}
-        {handover && <HandoverDetails key={handover.id} handover={handover} account={account} />}
+        {!loading && !error && !account && (
+          <p>
+            <Link to="/login">Sign in</Link> to open your handovers.
+          </p>
+        )}
+        {!loading && !error && account && !handover && (
+          <p>This handover isn’t available to your account.</p>
+        )}
+        {handover && <ContactsMap key={handover.id} handover={handover} />}
+        {handover && (
+          <HandoverDetails
+            key={handover.id}
+            handover={handover}
+            account={account}
+          />
+        )}
       </main>
     </div>
   );
@@ -72,23 +108,36 @@ function HandoverDetails({ handover, account }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [checklist, setChecklist] = useState([]);
+  const [newItem, setNewItem] = useState("");
   const base = `/handovers/${handover.id}`;
-  const { can_write: canWrite, can_edit: canEdit, can_review: canReview, can_approve: canApprove } = handover;
-  const editable = canEdit && (!guide || ["draft", "changes_requested"].includes(guide.status));
+  const {
+    can_write: canWrite,
+    can_edit: canEdit,
+    can_review: canReview,
+    can_approve: canApprove,
+  } = handover;
+  const editable =
+    canEdit &&
+    (!guide || ["draft", "changes_requested"].includes(guide.status));
 
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
       api(base + "/decisions", { signal: controller.signal }),
       api(base + "/guide", { allowMissing: true, signal: controller.signal }),
-    ]).then(([entries, current]) => {
-      setDecisions(entries);
-      setGuide(current);
-      setContent(current?.content ?? "");
-      setLoaded(true);
-    }).catch((failure) => {
-      if (!controller.signal.aborted) setError(failure.message);
-    });
+      api(base + "/checklist", { signal: controller.signal }),
+    ])
+      .then(([entries, current, items]) => {
+        setDecisions(entries);
+        setGuide(current);
+        setContent(current?.content ?? "");
+        setChecklist(items);
+        setLoaded(true);
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(failure.message);
+      });
     return () => controller.abort();
   }, [base]);
 
@@ -117,6 +166,44 @@ function HandoverDetails({ handover, account }) {
     }, "Decision recorded.");
   }
 
+  const doneCount = checklist.filter((item) => item.is_done).length;
+
+  function addItem(event) {
+    event.preventDefault();
+    const title = newItem.trim();
+    if (!title) return;
+    perform(async () => {
+      const created = await api(base + "/checklist", {
+        method: "POST",
+        body: { title },
+      });
+      setChecklist((current) => [...current, created]);
+      setNewItem("");
+    }, "Checklist item added.");
+  }
+
+  function toggleItem(item) {
+    perform(async () => {
+      const updated = await api(`${base}/checklist/${item.id}`, {
+        method: "PATCH",
+        body: { is_done: !item.is_done },
+      });
+      setChecklist((current) =>
+        current.map((entry) => (entry.id === updated.id ? updated : entry)),
+      );
+    }, "Checklist updated.");
+  }
+
+  function removeItem(item) {
+    if (!window.confirm(`Remove "${item.title}" from the checklist?`)) return;
+    perform(async () => {
+      await api(`${base}/checklist/${item.id}`, { method: "DELETE" });
+      setChecklist((current) =>
+        current.filter((entry) => entry.id !== item.id),
+      );
+    }, "Checklist item removed.");
+  }
+
   function changeGuide(path, method, body, confirmation) {
     return perform(async () => {
       const next = await api(base + "/guide" + path, { method, body });
@@ -131,51 +218,234 @@ function HandoverDetails({ handover, account }) {
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       {!loaded && !error && <p role="status">Loading decisions and guide…</p>}
-      {loaded && <div className="workflow-columns">
-        <section className="dash-card">
-          <h2>Decision Log</h2>
-          {canWrite && <form className="workflow-form" onSubmit={addDecision}>
-            <label>Decision title<input name="title" required maxLength={200} /></label>
-            <label>Date<input name="decision_date" type="date" required /></label>
-            <label>Details<textarea name="details" maxLength={10000} rows={3} /></label>
-            <button className="dash-btn" disabled={busy}>Record decision</button>
-          </form>}
-          {decisions.length ? <ul className="workflow-decisions">
-            {decisions.map((decision) => <li key={decision.id}>
-              <strong>{decision.title}</strong>
-              <time dateTime={decision.decision_date}>{decision.decision_date}</time>
-              {decision.details && <p>{decision.details}</p>}
-            </li>)}
-          </ul> : <p>No decisions recorded yet.</p>}
-        </section>
-        <section className="dash-card">
-          <h2>Handover Guide</h2>
-          {guide && <p><span className="dash-tag">{statuses[guide.status]}</span></p>}
-          {guide?.review_comment && <p className="workflow-text">{guide.review_comment}</p>}
-          {editable ? <form className="workflow-form" onSubmit={(event) => {
-            event.preventDefault();
-            changeGuide("", "PUT", { content, revision: guide?.revision ?? 0 }, "Draft saved.");
-          }}>
-            <label>Guide content<textarea required rows={8} maxLength={100000} value={content} onChange={(event) => setContent(event.target.value)} /></label>
-            <div className="workflow-actions">
-              <button className="dash-btn" disabled={busy}>Save draft</button>
-              {guide && <button type="button" className="dash-btn" disabled={busy || content.trim() !== guide.content}
-                onClick={() => changeGuide("/submit", "POST", { revision: guide.revision }, "Guide submitted for review.")}>Submit for review</button>}
-            </div>
-          </form> : <p className="workflow-text">{guide?.content ?? "No guide has been drafted yet."}</p>}
-          {guide?.status === "in_review" && (canApprove || (canReview && guide.submitted_by !== account.id)) && (
-            <div className="workflow-form">
-              <label>Review comment<textarea value={comment} maxLength={10000} rows={3} onChange={(event) => setComment(event.target.value)} /></label>
-              <div className="workflow-actions">
-                {canReview && guide.submitted_by !== account.id && <button type="button" className="dash-btn" disabled={busy || !comment.trim()}
-                  onClick={() => changeGuide("/review", "POST", { revision: guide.revision, outcome: "changes_requested", comment }, "Changes requested.")}>Request changes</button>}
-                {canApprove && <button type="button" className="dash-btn" disabled={busy}
-                  onClick={() => changeGuide("/review", "POST", { revision: guide.revision, outcome: "approved", comment }, "Guide approved.")}>Approve guide</button>}
-              </div>
-            </div>
+      {loaded && (
+        <div className="workflow-columns">
+          <section className="dash-card">
+            <h2>Decision Log</h2>
+            {canWrite && (
+              <form className="workflow-form" onSubmit={addDecision}>
+                <label>
+                  Decision title
+                  <input name="title" required maxLength={200} />
+                </label>
+                <label>
+                  Date
+                  <input name="decision_date" type="date" required />
+                </label>
+                <label>
+                  Details
+                  <textarea name="details" maxLength={10000} rows={3} />
+                </label>
+                <button className={workflowPrimary} disabled={busy}>
+                  Record decision
+                </button>
+              </form>
+            )}
+            {decisions.length ? (
+              <ul className="workflow-decisions">
+                {decisions.map((decision) => (
+                  <li key={decision.id}>
+                    <strong>{decision.title}</strong>
+                    <time dateTime={decision.decision_date}>
+                      {decision.decision_date}
+                    </time>
+                    {decision.details && <p>{decision.details}</p>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No decisions recorded yet.</p>
+            )}
+          </section>
+          <section className="dash-card">
+            <h2>Handover Guide</h2>
+            <GuideGeneration
+              base={base}
+              canGenerate={canEdit && loaded}
+              approved={guide?.status === "approved"}
+              onLoadContent={editable && !busy ? setContent : undefined}
+            />
+            {guide && (
+              <p>
+                <span className="dash-tag">{statuses[guide.status]}</span>
+              </p>
+            )}
+            {guide?.review_comment && (
+              <p className="workflow-text">{guide.review_comment}</p>
+            )}
+            {editable ? (
+              <form
+                className="workflow-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  changeGuide(
+                    "",
+                    "PUT",
+                    { content, revision: guide?.revision ?? 0 },
+                    "Draft saved.",
+                  );
+                }}
+              >
+                <label>
+                  Guide content
+                  <textarea
+                    required
+                    rows={8}
+                    maxLength={100000}
+                    value={content}
+                    onChange={(event) => setContent(event.target.value)}
+                  />
+                </label>
+                <div className="workflow-actions">
+                  <button className={workflowPrimary} disabled={busy}>
+                    Save draft
+                  </button>
+                  {guide && (
+                    <button
+                      type="button"
+                      className={workflowSecondary}
+                      disabled={busy || content.trim() !== guide.content}
+                      onClick={() =>
+                        changeGuide(
+                          "/submit",
+                          "POST",
+                          { revision: guide.revision },
+                          "Guide submitted for review.",
+                        )
+                      }
+                    >
+                      Submit for review
+                    </button>
+                  )}
+                </div>
+              </form>
+            ) : (
+              <p className="workflow-text">
+                {guide?.content ?? "No guide has been drafted yet."}
+              </p>
+            )}
+            {guide?.status === "in_review" &&
+              (canApprove ||
+                (canReview && guide.submitted_by !== account.id)) && (
+                <div className="workflow-form">
+                  <label>
+                    Review comment
+                    <textarea
+                      value={comment}
+                      maxLength={10000}
+                      rows={3}
+                      onChange={(event) => setComment(event.target.value)}
+                    />
+                  </label>
+                  <div className="workflow-actions">
+                    {canReview && guide.submitted_by !== account.id && (
+                      <button
+                        type="button"
+                        className={workflowSecondary}
+                        disabled={busy || !comment.trim()}
+                        onClick={() =>
+                          changeGuide(
+                            "/review",
+                            "POST",
+                            {
+                              revision: guide.revision,
+                              outcome: "changes_requested",
+                              comment,
+                            },
+                            "Changes requested.",
+                          )
+                        }
+                      >
+                        Request changes
+                      </button>
+                    )}
+                    {canApprove && (
+                      <button
+                        type="button"
+                        className={workflowSecondary}
+                        disabled={busy}
+                        onClick={() =>
+                          changeGuide(
+                            "/review",
+                            "POST",
+                            {
+                              revision: guide.revision,
+                              outcome: "approved",
+                              comment,
+                            },
+                            "Guide approved.",
+                          )
+                        }
+                      >
+                        Approve guide
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+          </section>
+        </div>
+      )}
+      {loaded && (
+        <section className="dash-card workflow-checklist">
+          <h2>Handover Checklist</h2>
+          {checklist.length === 0 && <p>No checklist items yet.</p>}
+          {checklist.length > 0 && (
+            <>
+              <p>
+                {doneCount} of {checklist.length} done
+              </p>
+              <progress
+                value={doneCount}
+                max={checklist.length}
+                aria-label="Checklist progress"
+              />
+            </>
+          )}
+          <ul className="workflow-checklist-items">
+            {checklist.map((item) => (
+              <li key={item.id}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={item.is_done}
+                    disabled={busy || !canWrite}
+                    onChange={() => toggleItem(item)}
+                  />
+                  <span className={item.is_done ? "is-done" : undefined}>
+                    {item.title}
+                  </span>
+                </label>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className={workflowSecondary}
+                    disabled={busy}
+                    onClick={() => removeItem(item)}
+                  >
+                    Remove
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {canEdit && (
+            <form className="workflow-form" onSubmit={addItem}>
+              <label>
+                New checklist item
+                <input
+                  value={newItem}
+                  maxLength={200}
+                  onChange={(event) => setNewItem(event.target.value)}
+                />
+              </label>
+              <button className={workflowSecondary} disabled={busy || !newItem.trim()}>
+                Add item
+              </button>
+            </form>
           )}
         </section>
-      </div>}
+      )}
     </>
   );
 }

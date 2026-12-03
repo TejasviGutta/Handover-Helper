@@ -6,13 +6,13 @@
 # shared or leaked, it's useless by then.
 
 from app.files.storage import BUCKET, get_client
-from app.routers.handover_workflow import matches_employee
+from app.permissions import matches_employee
 
 # How long a download link works, in seconds.
 LINK_LIFETIME_SECONDS = 120
 
 # Roles that can open any file.
-FULL_ACCESS_ROLES = {"admin", "manager"}
+FULL_ACCESS_ROLES = {"admin"}
 
 
 class FileNotAvailable(Exception):
@@ -53,10 +53,9 @@ def get_role(user):
 def is_on_handover(user, handover_id):
     """True if the user is the departing or incoming employee on this handover.
 
-    The handovers table stores those people by email. Matching uses the team's
-    matches_employee check, which only trusts verified emails.
+    The handovers table stores those people by email.
     """
-    if not handover_id:
+    if not handover_id or not getattr(user, "email", None):
         return False
     result = (
         get_client()
@@ -69,9 +68,8 @@ def is_on_handover(user, handover_id):
     if not result.data:
         return False
     handover = result.data[0]
-    return matches_employee(user, handover.get("departing_employee")) or matches_employee(
-        user, handover.get("incoming_employee")
-    )
+    people = [handover.get("departing_employee"), handover.get("incoming_employee")]
+    return any(matches_employee(user, person) for person in people)
 
 
 def access_reason(user, document):
