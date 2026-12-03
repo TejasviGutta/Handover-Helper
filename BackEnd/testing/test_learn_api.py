@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.auth import get_current_user
 from app.main import app
+from app.ai.learn_answer import LearnAnswer
 
 USER = SimpleNamespace(id=str(uuid4()), email="owner@example.test", role="employee")
 DOCUMENT_ID = str(uuid4())
@@ -37,7 +38,7 @@ def test_ask_authorized_returns_only_answer_and_sources():
         patch("app.routers.learn.search_redacted_document", return_value=[{
             "text": "Owner is [PERSON_1]", "location": "Chunk 1", "filename": "Document",
         }]) as search,
-        patch("app.routers.learn.answer_with_context", return_value="[PERSON_1] owns this." ) as llm,
+        patch("app.routers.learn.answer_with_context", return_value=LearnAnswer('answered', "[PERSON_1] owns this.") ) as llm,
     ):
         response = c.post("/learn/ask", json={"document_id": DOCUMENT_ID, "question": "Who owns it?"})
     assert response.status_code == 200

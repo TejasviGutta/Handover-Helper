@@ -2,7 +2,7 @@
 
 import logging
 import re
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -10,14 +10,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
-from app.ai.learn_answer import answer_with_context
+from app.ai.learn_answer import LearnAnswer, answer_with_context
 from app.ai.redacted_vector import is_document_indexed, search_redacted_document
 from app.auth import get_current_user
 from app.documents.indexing import index_document_from_supabase
 from app.files.downloads import access_reason, get_document
 from app.files.storage import get_client
 from app.files.redact import redact_text
-from app.permissions import accessible_handover_ids
+from app.permissions import accessible_handover_ids, handover_access, require_write_access
+from app.gaps.service import TABLE, normalize_question, record_gap
+from app.gaps.schemas import QUESTION_MAX_LENGTH
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +71,68 @@ def _safe_chat_text(text: str) -> str:
     return re.sub(r'\[([A-Z_]+)_\d+\]', '[REDACTED]', safe)
 
 
+def _handover(document, user):
+    if document.get("handover_id"):
+        try:
+            return handover_access(UUID(str(document["handover_id"])), user)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+    return None
+
+
+def _human_evidence(handover, question, query):
+    if not handover:
+        return []
+
+    def answered():
+        return (get_client().table(TABLE).select("id,question,answer")
+                .eq("handover_id", handover["id"]).eq("status", "answered"))
+
+    exact = answered().eq("normalized_question", normalize_question(question)).limit(1).execute().data
+    words = [word for word in re.findall(r"[a-z0-9]{3,}", query.lower())
+             if word not in {"what", "which", "where", "when", "why", "how", "the", "and", "does",
+                             "should", "can", "for", "are", "was", "with", "who", "that", "this"}]
+    terms = list(dict.fromkeys(words))[:10]
+    rows = exact or []
+    if not rows and terms:
+        rows = (answered().text_search("question", " | ".join(terms), {"config": "simple"})
+                .order("answered_at", desc=True).limit(20).execute().data or [])
+        rows.sort(key=lambda row: len(set(terms).intersection(re.findall(r"\w+", row["question"].lower()))), reverse=True)
+    evidence = []
+    for index, row in enumerate(rows[:3], 1):
+        safe_answer = _safe_chat_text(row["answer"])
+        evidence.append({
+            "location": f"Human answer {index}",
+            "filename": "Answered knowledge gap",
+            "text": _safe_chat_text(row["question"])[:200] + " / " + safe_answer[:380],
+            "exact_answer": safe_answer if exact else None,
+        })
+    return evidence
+
+
+def _grounded_answer(handover, question, query, chunks, history=None):
+    human = _human_evidence(handover, question, query)
+    if human and human[0]["exact_answer"]:
+        return LearnAnswer("answered", human[0]["exact_answer"]), human[:1]
+    evidence = chunks + human
+    return answer_with_context(question, evidence, history), evidence
+
+
+def _recordable(handover, user, question):
+    if not handover or len(normalize_question(question)) > QUESTION_MAX_LENGTH:
+        return False
+    try:
+        require_write_access(handover, user)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            return False
+        raise
+    return True
+
+
 def _conversation(conversation_id: UUID, document_id: UUID, user):
-    _authorized_document(document_id, user)
+    document = _authorized_document(document_id, user)
     try:
         rows = (get_client().table('learn_conversations').select('id,owner_id,document_id,title,created_at,updated_at')
                 .eq('id', str(conversation_id)).eq('owner_id', str(user.id))
@@ -79,7 +141,7 @@ def _conversation(conversation_id: UUID, document_id: UUID, user):
         raise HTTPException(503, 'Unable to load conversation.') from error
     if not rows:
         raise HTTPException(404, 'Conversation not found.')
-    return rows[0]
+    return document
 
 
 def _messages(conversation_id: UUID, request_id=None, limit=None):
@@ -129,7 +191,7 @@ def conversation_messages(conversation_id: UUID, document_id: UUID, user=Depends
 
 @router.post('/conversations/{conversation_id}/ask')
 async def ask_conversation(conversation_id: UUID, request: MemoryAskRequest, user=Depends(get_current_user)):
-    await run_in_threadpool(_conversation, conversation_id, request.document_id, user)
+    document = await run_in_threadpool(_conversation, conversation_id, request.document_id, user)
     if not request.question.strip():
         raise HTTPException(422, "Enter a question.")
     try:
@@ -156,15 +218,26 @@ async def ask_conversation(conversation_id: UUID, request: MemoryAskRequest, use
     if not chunks:
         raise HTTPException(409, 'Document has not been indexed. Retry indexing first.')
     try:
-        answer = await run_in_threadpool(answer_with_context, safe_question, chunks, history)
+        handover = await run_in_threadpool(_handover, document, user)
+        response, chunks = await run_in_threadpool(_grounded_answer, handover, safe_question, query, chunks, history)
+        answer = response.answer
         safe_answer = await run_in_threadpool(_safe_chat_text, answer)
         if not safe_answer.strip() or len(safe_answer) > 20000: raise ValueError('Invalid answer')
     except Exception as error:
         logger.warning('Learn model or redaction unavailable (%s)', type(error).__name__)
         raise HTTPException(503, 'The answer could not be generated. No exchange was saved.') from error
-    sources = [{'filename': 'Document', 'location': str(c['location'])} for c in chunks]
+    sources = [{"filename": c.get("filename", "Document"), "location": c["location"]} for c in chunks] if response.status == "answered" else []
+    claim = None
+    if response.status == "insufficient_information" and _recordable(handover, user, safe_question):
+        # The existing RPC returns the winning pair even to concurrent duplicate callers.
+        claim = {"gap_claim": str(uuid4())}
+        sources = [claim]
     # Recheck permission after the potentially long model call.
-    await run_in_threadpool(_conversation, conversation_id, request.document_id, user)
+    current_document = await run_in_threadpool(_conversation, conversation_id, request.document_id, user)
+    if handover:
+        current_access = await run_in_threadpool(_handover, current_document, user)
+        if not current_access or current_access["id"] != handover["id"]:
+            raise HTTPException(404, "Handover no longer available.")
     try:
         result = await run_in_threadpool(lambda: get_client().rpc('save_learn_exchange', {
             'p_conversation': str(conversation_id), 'p_owner': str(user.id),
@@ -181,6 +254,19 @@ async def ask_conversation(conversation_id: UUID, request: MemoryAskRequest, use
 
     if messages[0]["content"] != safe_question:
         raise HTTPException(409, "That retry belongs to a different question. Reload the conversation to see the saved exchange.")
+    if claim and messages[1].get("sources") == [claim]:
+        try:
+            current = await run_in_threadpool(_authorized_document, request.document_id, user)
+            permitted = await run_in_threadpool(_handover, current, user)
+            if permitted and permitted["id"] == handover["id"] and _recordable(permitted, user, safe_question):
+                await run_in_threadpool(record_gap, get_client(), permitted["id"], safe_question, user.id)
+                notice = [{"gap_recorded": True, "handover_id": str(permitted["id"])}]
+                messages[1]["sources"] = notice
+                await run_in_threadpool(lambda: get_client().table("learn_messages")
+                    .update({"sources": notice}).eq("id", messages[1]["id"])
+                    .eq("conversation_id", str(conversation_id)).execute())
+        except Exception as error:
+            logger.warning("Learn gap recording or receipt failed (%s)", type(error).__name__)
     # The exchange is already committed. A title failure must not turn it into a failed send.
     title = " ".join(messages[0]["content"].split())[:80]
     try:
@@ -255,11 +341,12 @@ async def retry_index(document_id: UUID, user=Depends(get_current_user)):
 async def ask_document(request: AskRequest, user=Depends(get_current_user)):
     """Authorize first, then retrieve ONLY this document's redacted chunks."""
     document = await run_in_threadpool(_authorized_document, request.document_id, user)
-    del document  # Never pass original metadata or file bytes into the LLM.
+
     try:
+        safe_question = await run_in_threadpool(_safe_chat_text, request.question)
         chunks = await run_in_threadpool(
             search_redacted_document,
-            request.question,
+            safe_question,
             str(request.document_id),
             request.top_k,
         )
@@ -270,15 +357,23 @@ async def ask_document(request: AskRequest, user=Depends(get_current_user)):
         raise HTTPException(409, "Document has not been indexed. Retry indexing first.")
 
     try:
-        answer = await run_in_threadpool(answer_with_context, request.question, chunks)
+        handover = await run_in_threadpool(_handover, document, user)
+        response, chunks = await run_in_threadpool(_grounded_answer, handover, safe_question, safe_question, chunks)
+        answer = response.answer
     except Exception as error:
         logger.warning("Learn model request failed")
         raise HTTPException(503, "AI model unavailable. Check that Ollama is running.") from error
 
+    if handover:
+        current = await run_in_threadpool(_authorized_document, request.document_id, user)
+        permitted = await run_in_threadpool(_handover, current, user)
+        if not permitted or permitted["id"] != handover["id"]:
+            raise HTTPException(404, "Handover no longer available.")
+
     return {
         "answer": answer,
         "sources": [
-            {"filename": "Document", "location": chunk["location"]}
-            for chunk in chunks
+            {"filename": chunk.get("filename", "Document"), "location": chunk["location"]}
+            for chunk in chunks if response.status == "answered"
         ],
     }
