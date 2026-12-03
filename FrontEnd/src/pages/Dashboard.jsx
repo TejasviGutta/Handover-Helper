@@ -1,29 +1,17 @@
+import { HandoverNavbar } from "../components/HandoverPageChrome.jsx";
 import { useEffect, useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
-import { useRole } from "../lib/useRole.js";
-import { canAccessAdmin } from "../lib/roles.js";
 import { handoverApi } from "../lib/handoverApi.js";
-// NEW: the helper that asks the backend for a handover's quizzes.
+// The helper that asks the backend for a handover's quizzes.
 import { listQuizzes } from "../lib/quizApi.js";
+import { useRole } from "../lib/useRole.js";
+import { canAccessAdmin, canAuthorQuizzes } from "../lib/roles.js";
+import "../styles/landing.css";
 import "../styles/dashboard.css";
 import "../styles/admin.css";
 
-const SECTIONS = [
-  {
-    title: "Upload files",
-    text: "Add handover documents to your workspace.",
-    to: "/upload",
-  },
-  {
-    title: "Quizzes",
-    text: "Create a knowledge check from uploaded material.",
-    to: "/create-quiz",
-  },
-  { title: "Admin", text: "Manage users, approvals and handovers.", to: "/admin" },
-];
-
-// NEW: turns a status like "in_review" into "In review" for display.
+// Turns a status like "in_review" into "In review" for display.
 function readableStatus(status) {
   if (!status) return "Unknown";
   const words = status.replace(/_/g, " ");
@@ -32,14 +20,15 @@ function readableStatus(status) {
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const { role, isDeparting } = useRole();
+  const canCreateQuiz = canAuthorQuizzes(role);
+  const showAdmin = canAccessAdmin(role, isDeparting);
   const [email, setEmail] = useState("");
   const [handovers, setHandovers] = useState(null);
   const [handoverError, setHandoverError] = useState("");
-  // NEW: the quizzes to show, and a message if some couldn't load.
+  // The saved quizzes to show (null while loading), and a message if some couldn't load.
   const [quizzes, setQuizzes] = useState(null);
   const [quizError, setQuizError] = useState("");
-  const { role, isDeparting } = useRole();
-  const showAdmin = canAccessAdmin(role, isDeparting);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -52,11 +41,14 @@ export default function Dashboard() {
         projects = await handoverApi("/handovers", { signal: controller.signal });
         if (!controller.signal.aborted) setHandovers(projects);
       } catch {
-        if (!controller.signal.aborted) setHandoverError("Couldn’t load your handovers.");
+        if (!controller.signal.aborted) {
+          setHandoverError("Couldn’t load your handovers.");
+          setQuizError("Couldn’t load your quizzes.");
+        }
         return;
       }
 
-      // NEW: ask for the quizzes on every handover at the same time.
+      // Ask for the quizzes on every handover at the same time.
       // allSettled means one handover failing doesn't hide the others.
       const results = await Promise.allSettled(
         projects.map((project) => listQuizzes(project.id, { signal: controller.signal }))
@@ -67,7 +59,7 @@ export default function Dashboard() {
       let anyFailed = false;
       results.forEach((result, index) => {
         if (result.status !== "fulfilled") {
-          // 404 means this person isn't allowed to see quizzes on this handover yet.
+          // 404 means this person can't see quizzes on this handover.
           // Skip it quietly instead of showing an error.
           if (result.reason?.status !== 404) anyFailed = true;
           return;
@@ -98,82 +90,76 @@ export default function Dashboard() {
 
   return (
     <div className="dash-shell admin-shell">
-      <header className="dash-top">
-        <div className="dash-brand">
-          <span className="dash-mark" aria-hidden="true" />
-          Handover Helper
-        </div>
-        <nav className="admin-nav" aria-label="Main">
-          <button type="button" className="active">Dashboard</button>
-          {showAdmin && (
-            <button type="button" onClick={() => navigate("/admin")}>Admin</button>
-          )}
-        </nav>
-        <div className="dash-user">
-          <span>{email}</span>
-          <button type="button" className="dash-btn" onClick={handleSignOut}>
-            Sign out
-          </button>
-        </div>
-      </header>
+      <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
 
       <main className="dash-main admin-main">
         <h1>Dashboard</h1>
         <p className="dash-sub">Welcome back{email ? `, ${email}` : ""}.</p>
 
-        <div className="dash-grid">
-          {SECTIONS.filter((s) => s.to !== "/admin" || showAdmin).map((s) =>
-            s.to ? (
-              <Link key={s.title} to={s.to} className="dash-card dash-card-link">
-                <h2>{s.title}</h2>
-                <p>{s.text}</p>
-                <span className="dash-tag">Open →</span>
-              </Link>
-            ) : (
-              <section key={s.title} className="dash-card">
-                <h2>{s.title}</h2>
-                <p>{s.text}</p>
-                <span className="dash-tag">Coming soon</span>
-              </section>
-            )
+        <section className="dash-section" aria-labelledby="current-quizzes-title">
+          <div className="dash-section-head">
+            <h2 id="current-quizzes-title" className="dash-section-title">Quizzes</h2>
+            {canCreateQuiz
+              ? <Link to="/create-quiz" className="dash-section-link">Create a quiz</Link>
+              : <Link to="/take-quiz" className="dash-section-link">Take a quiz</Link>}
+          </div>
+          {canCreateQuiz && (
+            <>
+              {quizError && (
+                <div className="dash-card dash-empty" role="status"><p>{quizError}</p></div>
+              )}
+              {!quizError && quizzes === null && (
+                <div className="dash-card dash-empty"><p>Loading your quizzes…</p></div>
+              )}
+              {!quizError && quizzes?.length === 0 && (
+                <div className="dash-card dash-empty">
+                  <p>No quizzes yet. Create one from your uploaded material.</p>
+                </div>
+              )}
+              {quizzes?.length > 0 && (
+                <div className="dash-grid">
+                  {quizzes.map((quiz) => (
+                    <Link key={quiz.id} to="/create-quiz" className="dash-card dash-card-link">
+                      <h2>{quiz.title || "Untitled quiz"}</h2>
+                      <p>
+                        {quiz.project_name}
+                        {quiz.question_count != null && ` · ${quiz.question_count} ${quiz.question_count === 1 ? "question" : "questions"}`}                      </p>
+                      <span className="dash-tag">{readableStatus(quiz.status)}</span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </>
           )}
-        </div>
-        {(handovers || handoverError) && (
-          <section className="dash-handover-links" aria-labelledby="my-handovers-title">
-            <h2 id="my-handovers-title">My handovers</h2>
-            {handoverError && <p role="status">{handoverError}</p>}
-            {handovers?.length === 0 && <p>No handovers are assigned to your account.</p>}
-            {handovers?.length > 0 && <ul>
-              {handovers.map(({ id, project_name }) => (
-                <li key={id}><Link to={`/handovers/${id}`}>{project_name}</Link></li>
-              ))}
-            </ul>}
-          </section>
-        )}
+        </section>
 
-        {/* NEW: the quizzes this person has made, across all their handovers. */}
-        {(quizzes || quizError) && (
-          <section className="dash-handover-links" aria-labelledby="my-quizzes-title">
-            <h2 id="my-quizzes-title">My quizzes</h2>
-            {quizError && <p role="status">{quizError}</p>}
-            {quizzes?.length === 0 && !quizError && (
-              <p>
-                You haven’t made any quizzes yet.{" "}
-                <Link to="/create-quiz">Create one</Link>
-              </p>
-            )}
-            {quizzes?.length > 0 && <ul>
-              {quizzes.map((quiz) => (
-                <li key={quiz.id}>
-                  <strong>{quiz.title || "Untitled quiz"}</strong>
-                  {" · "}{quiz.project_name}
-                  {" · "}{readableStatus(quiz.status)}
-                  {quiz.question_count != null && ` · ${quiz.question_count} questions`}
-                </li>
+        <section className="dash-section" aria-labelledby="my-handovers-title">
+          <div className="dash-section-head">
+            <h2 id="my-handovers-title" className="dash-section-title">My Handovers</h2>
+          </div>
+          {handoverError && (
+            <div className="dash-card dash-empty" role="status"><p>{handoverError}</p></div>
+          )}
+          {!handoverError && handovers === null && (
+            <div className="dash-card dash-empty"><p>Loading your handovers…</p></div>
+          )}
+          {handovers?.length === 0 && (
+            <div className="dash-card dash-empty">
+              <p>No handovers are assigned to your account.</p>
+            </div>
+          )}
+          {handovers?.length > 0 && (
+            <div className="dash-grid">
+              {handovers.map(({ id, project_name, can_write }) => (
+                <Link key={id} to={`/handovers/${id}`} className="dash-card dash-card-link">
+                  <h2>{project_name}</h2>
+                  <p>Open the guide, decisions and review for this handover.</p>
+                  <span className="dash-tag">{can_write ? "Open →" : "Read-only →"}</span>
+                </Link>
               ))}
-            </ul>}
-          </section>
-        )}
+            </div>
+          )}
+        </section>
       </main>
     </div>
   );

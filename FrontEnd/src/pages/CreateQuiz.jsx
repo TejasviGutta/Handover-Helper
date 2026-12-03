@@ -1,6 +1,9 @@
+import { QuizTabs } from "../components/QuizNavigation.jsx";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
+import { useRole } from "../lib/useRole.js";
+import { canAccessAdmin } from "../lib/roles.js";
 import { handoverApi } from "../lib/handoverApi.js";
 import {
   ApiUnavailableError,
@@ -10,15 +13,18 @@ import {
   listQuizzes,
   updateQuiz,
 } from "../lib/quizApi.js";
+import { HandoverNavbar, HandoverHeading, workflowMain } from "../components/HandoverPageChrome.jsx";
 import "../styles/dashboard.css";
 import "../styles/admin.css";
 import "../styles/create-quiz.css";
+import "../styles/landing.css";
 
 const DOCUMENTS = [
   "Client_Status_Report.pdf",
   "Project_Timeline.xlsx",
   "Handover_Guide.pdf",
 ];
+const DEFAULT_TITLE = "Project handover · Knowledge check";
 
 const SAMPLE_QUESTIONS = [
   {
@@ -124,10 +130,12 @@ function isValidQuestion(question) {
 
 export default function CreateQuiz() {
   const navigate = useNavigate();
+  const { role, isDeparting } = useRole();
+  const showAdmin = canAccessAdmin(role, isDeparting);
   const [searchParams, setSearchParams] = useSearchParams();
   const handoverId = searchParams.get("handover") ?? "";
   const [email, setEmail] = useState("");
-  const [title, setTitle] = useState("Project handover · Knowledge check");
+  const [title, setTitle] = useState(DEFAULT_TITLE);
   const [sources, setSources] = useState(DOCUMENTS.slice(0, 2));
   const [questionCount, setQuestionCount] = useState(10);
   const [difficulty, setDifficulty] = useState("Balanced");
@@ -138,6 +146,7 @@ export default function CreateQuiz() {
   const [message, setMessage] = useState("");
   // Handovers visible to the user, or [] when they could not be loaded.
   const [handovers, setHandovers] = useState([]);
+  const [savedOptions, setSavedOptions] = useState({ handoverId: "", quizzes: [] });
   // Documents loaded for a handover. documents is null when using demo files.
   const [loadedDocs, setLoadedDocs] = useState({ handoverId: "", documents: null });
   // Quiz saved on the server for a handover, so later saves update it.
@@ -147,11 +156,14 @@ export default function CreateQuiz() {
 
   // Values tied to an older handover selection are ignored.
   const documents = loadedDocs.handoverId === handoverId ? loadedDocs.documents : null;
-  const documentsLoading = Boolean(handoverId) && loadedDocs.handoverId !== handoverId;
   const quizId = savedQuiz.handoverId === handoverId ? savedQuiz.id : null;
+  const canEditHandover = handovers.some((handover) => handover.id === handoverId);
+  const documentsLoading = canEditHandover && loadedDocs.handoverId !== handoverId;
+  const availableQuizzes = savedOptions.handoverId === handoverId ? savedOptions.quizzes : [];
+  const isPublished = availableQuizzes.some((quiz) => quiz.id === quizId && quiz.status === "published");
   const setQuizId = (id) => setSavedQuiz({ handoverId, id });
 
-  const backendMode = Boolean(handoverId) && documents !== null;
+  const backendMode = canEditHandover && documents !== null;
   const sourceOptions = backendMode
     ? documents.map((doc) => ({ key: doc.id, label: doc.original_name || "Untitled document" }))
     : DEMO_SOURCE_OPTIONS;
@@ -166,7 +178,7 @@ export default function CreateQuiz() {
     const controller = new AbortController();
     handoverApi("/handovers", { signal: controller.signal })
       .then((rows) => {
-        if (!controller.signal.aborted) setHandovers(Array.isArray(rows) ? rows : []);
+        if (!controller.signal.aborted) setHandovers(rows.filter((handover) => handover.can_write));
       })
       .catch(() => {
         // Without a handover list the page keeps working with demo files.
@@ -176,7 +188,7 @@ export default function CreateQuiz() {
   }, []);
 
   useEffect(() => {
-    if (!handoverId) return undefined;
+    if (!canEditHandover) return undefined;
     let active = true;
 
     // Same direct read as the Admin page; row level security applies here.
@@ -202,7 +214,26 @@ export default function CreateQuiz() {
     return () => {
       active = false;
     };
-  }, [handoverId]);
+  }, [canEditHandover, handoverId]);
+
+  useEffect(() => {
+    if (!canEditHandover) return undefined;
+    const controller = new AbortController();
+    listQuizzes(handoverId, { signal: controller.signal })
+      .then((quizzes) => {
+        if (!controller.signal.aborted) {
+          setSavedOptions((current) => {
+            const recent = current.handoverId === handoverId ? current.quizzes : [];
+            const recentIds = new Set(recent.map((quiz) => quiz.id));
+            return { handoverId, quizzes: [...recent, ...quizzes.filter((quiz) => !recentIds.has(quiz.id))] };
+          });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMessage("Saved quizzes could not be loaded for this handover.");
+      });
+    return () => controller.abort();
+  }, [canEditHandover, handoverId]);
 
   const quizIsValid = useMemo(
     () =>
@@ -218,7 +249,7 @@ export default function CreateQuiz() {
 
   async function handleSignOut() {
     await supabase.auth.signOut();
-    navigate("/login");
+    navigate("/");
   }
 
   function toggleSource(file) {
@@ -239,7 +270,16 @@ export default function CreateQuiz() {
 
   function selectHandover(nextId) {
     setSearchParams(nextId ? { handover: nextId } : {}, { replace: true });
-    setSources(nextId ? [] : DOCUMENTS.slice(0, 2));
+    setSavedQuiz({ handoverId: nextId, id: null });
+    resetEditor(nextId ? [] : DOCUMENTS.slice(0, 2));
+  }
+
+  function resetEditor(nextSources) {
+    setTitle(DEFAULT_TITLE);
+    setDifficulty("Balanced");
+    setQuestionCount(10);
+    setQuestions([]);
+    setSources(nextSources);
     setMessage("");
   }
 
@@ -319,7 +359,7 @@ export default function CreateQuiz() {
     }
   }
 
-  async function saveDraft() {
+  async function saveDraft(status = "draft") {
     if (!backendMode) {
       saveLocalDraft();
       return;
@@ -327,20 +367,33 @@ export default function CreateQuiz() {
 
     const payload = {
       title,
-      status: "draft",
+      status,
       difficulty: DIFFICULTY_TO_API[difficulty],
       document_ids: sources,
       questions: questions.map(toApiQuestion),
     };
 
     setBusy("save");
-    setMessage("Saving draft…");
+    setMessage(status === "published" ? "Publishing…" : "Saving draft…");
     try {
       const saved = quizId
         ? await updateQuiz(quizId, payload)
         : await createQuiz({ ...payload, handover_id: handoverId });
       setQuizId(saved.id);
-      setMessage("Draft saved to your account.");
+      setSavedOptions((current) => ({
+        handoverId,
+        quizzes: [
+          saved,
+          ...(current.handoverId === handoverId
+            ? current.quizzes.filter((quiz) => quiz.id !== saved.id)
+            : []),
+        ],
+      }));
+      setMessage(
+        status === "published"
+          ? "Quiz published. Everyone with access to this handover can now take it."
+          : "Draft saved to your account.",
+      );
     } catch (error) {
       // No localStorage fallback here: the user must know the account save failed.
       if (error?.status === 404 && quizId) {
@@ -360,37 +413,31 @@ export default function CreateQuiz() {
     }
   }
 
-  async function restoreDraft() {
-    if (!backendMode) {
-      restoreLocalDraft();
+  async function openSavedQuiz(id) {
+    if (!id) {
+      setQuizId(null);
+      resetEditor(documents.map((doc) => doc.id));
       return;
     }
 
     setBusy("restore");
-    setMessage("Looking for your latest draft…");
+    setMessage("Opening saved quiz…");
     try {
-      const quizzes = await listQuizzes(handoverId);
-      const latest = quizzes.find((quiz) => quiz.status === "draft");
-      if (!latest) {
-        setMessage("No saved draft was found for this handover.");
-        return;
-      }
-
-      const quiz = await getQuiz(latest.id);
+      const quiz = await getQuiz(id);
       const knownIds = new Set(documents.map((doc) => doc.id));
       setTitle(quiz.title);
       setDifficulty(DIFFICULTY_FROM_API[quiz.difficulty] ?? "Balanced");
       setSources(quiz.document_ids.filter((id) => knownIds.has(id)));
       setQuestions(quiz.questions.map((question) => fromApiQuestion(question)));
       setQuizId(quiz.id);
-      setMessage("Saved draft restored.");
+      setMessage("Saved quiz opened.");
     } catch (error) {
       // No localStorage fallback here; keep the current editor content.
       setMessage(
         serverErrorMessage(error, {
           unreachable:
-            "The quiz service is not reachable, so the saved draft could not be loaded. Make sure the backend is running and try again.",
-          fallback: "The saved draft could not be loaded. Please try again.",
+            "The quiz service is not reachable. Make sure the backend is running and try again.",
+          fallback: "The saved quiz could not be loaded. Please try again.",
         }),
       );
     } finally {
@@ -470,35 +517,14 @@ export default function CreateQuiz() {
   ).length;
 
   return (
-    <div className="dash-shell admin-shell cq-shell">
-      <header className="dash-top">
-        <Link className="dash-brand cq-brand" to="/dashboard">
-          <span className="dash-mark" aria-hidden="true" />
-          Handover Helper
-        </Link>
-        <nav className="admin-nav cq-nav" aria-label="Main">
-          <button type="button" onClick={() => navigate("/dashboard")}>Dashboard</button>
-        </nav>
-        <div className="dash-user">
-          <span>{email}</span>
-          <button type="button" className="dash-btn" onClick={handleSignOut}>
-            Sign out
-          </button>
-        </div>
-      </header>
+    <div className="dash-shell admin-shell cq-shell quiz-page">
+      <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
 
-      <main className="dash-main admin-main cq-main">
-        <h1>{previewMode ? "Preview your quiz" : "Create a knowledge check"}</h1>
-        <p className="dash-sub">
+      <main className={`cq-main quiz-main ${workflowMain}`}>
+        <HandoverHeading title={previewMode ? "Preview your quiz" : "Create a knowledge check"}>
           {previewMode ? "Answer the questions and check your score." : "Build a quiz to help the incoming team member take over."}
-        </p>
-        {!previewMode && (
-          <ol className="cq-steps" aria-label="Handover steps">
-            <li><span aria-hidden="true">1</span>Gather</li>
-            <li aria-current="step"><span aria-hidden="true">2</span>Learn</li>
-            <li><span aria-hidden="true">3</span>Close the gaps</li>
-          </ol>
-        )}
+        </HandoverHeading>
+        <QuizTabs handoverId={handoverId} />
         <div className="cq-status" role="status" aria-live="polite">
           {message}
         </div>
@@ -597,6 +623,25 @@ export default function CreateQuiz() {
                       ))}
                     </select>
                   </>
+                )}
+
+                {backendMode && availableQuizzes.length > 0 && (
+                  <div className="quiz-saved-field">
+                    <label htmlFor="saved-quiz">Saved quiz</label>
+                    <select
+                      id="saved-quiz"
+                      value={quizId ?? ""}
+                      disabled={Boolean(busy)}
+                      onChange={(event) => openSavedQuiz(event.target.value)}
+                    >
+                      <option value="">New quiz</option>
+                      {availableQuizzes.map((quiz) => (
+                        <option key={quiz.id} value={quiz.id}>
+                          {quiz.title} ({quiz.status})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
 
                 <label htmlFor="quiz-title">Quiz title</label>
@@ -764,13 +809,22 @@ export default function CreateQuiz() {
               </section>
 
               <footer className="dash-card cq-actions">
+                {!isPublished && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busy) || (Boolean(handoverId) && !backendMode)}
+                    aria-busy={busy === "save"}
+                    onClick={() => saveDraft("draft")}
+                  >
+                    {busy === "save" ? "Saving…" : "Save draft"}
+                  </button>
+                )}
                 <button
                   type="button"
-                  disabled={Boolean(busy)}
-                  aria-busy={busy === "save"}
-                  onClick={saveDraft}
+                  disabled={!backendMode || !quizIsValid || Boolean(busy)}
+                  onClick={() => saveDraft("published")}
                 >
-                  {busy === "save" ? "Saving…" : "Save draft"}
+                  {isPublished ? "Update published quiz" : "Publish quiz"}
                 </button>
                 <button type="button" disabled={!quizIsValid} onClick={downloadQuiz}>
                   Download quiz
@@ -801,14 +855,9 @@ export default function CreateQuiz() {
                   <span>Questions added <b>{questions.length}</b></span>
                   <span>Format <b>Multiple choice</b></span>
                 </div>
-                <button
-                  type="button"
-                  disabled={Boolean(busy)}
-                  aria-busy={busy === "restore"}
-                  onClick={restoreDraft}
-                >
-                  {busy === "restore" ? "Restoring…" : "Restore saved draft"}
-                </button>
+                {!handoverId && (
+                  <button type="button" onClick={restoreLocalDraft}>Restore browser draft</button>
+                )}
                 <p className="cq-private">
                   {backendMode
                     ? "Drafts are saved to your account for this handover. Download the quiz to share it."

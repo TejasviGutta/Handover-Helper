@@ -1,6 +1,2 @@
-fastapi
-uvicorn[standard]
-pydantic-settings
-supabase
-httpx
+-r requirements-runtime.txt
 pytest

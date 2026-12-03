@@ -1,7 +1,23 @@
 .dash-shell {
-  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: clip;
+  overscroll-behavior: none;
   background: #f6f5fb;
   color: var(--ink);
+}
+.dash-shell > .landing-navbar { flex-shrink: 0; }
+.dash-shell > main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+html:has(#root > .dash-shell) {
+  overflow: clip;
+  overscroll-behavior: none;
 }
 .dash-top {
   display: flex;
@@ -77,4 +93,113 @@
 .dash-handover-links a, .admin-handover-link { color: inherit; text-underline-offset: .2em; }
 @media (max-width: 520px) {
   .dash-user span { display: none; }
+}
+/* In-app nav: reuses the landing capsule (.landing-navbar in landing.css) */
+.dash-shell .landing-navbar,
+.admin-shell .landing-navbar {
+  margin: 16px auto 0;
+  background: rgba(10, 9, 35, 0.9); /* more opaque than the landing page so text stays readable */
+}
+.landing-navbar .landing-nav-main a {
+  padding: 0 16px;
+  border-radius: 999px;
+}
+.landing-navbar .landing-nav-main a.is-active {
+  background: #fff;
+  color: #2a1458;
+}
+.landing-navbar .landing-nav-main a.is-active:hover {
+  color: #2a1458;
+}
+.landing-navbar .landing-nav-account button.landing-nav-register {
+  min-height: 44px;
+  border: 0;
+  color: #fff;
+  font: inherit;
+  font-size: clamp(13px, 1.1vw, 16px);
+  font-weight: 500;
+  cursor: pointer;
+}
+.landing-navbar .landing-nav-account button.landing-nav-register:hover {
+  background: #d91e2a;
+}
+.landing-navbar button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.app-nav-email {
+  max-width: 180px;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 960px) {
+  .app-nav-email {
+    display: none;
+  }
+}
+
+/* Dashboard sections */
+.dash-section {
+  margin-top: 36px;
+}
+.dash-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.dash-section-title {
+  margin: 0;
+  color: #fff;
+  font-size: 1.3rem;
+}
+.dash-section-link {
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.dash-empty p {
+  margin: 0;
+}
+/* Nav fixes: no wrapping, no email crowding, content aligned with the capsule */
+.dash-shell .landing-navbar,
+.admin-shell .landing-navbar {
+  width: min(94%, 1120px);
+  grid-template-columns: auto 1fr auto;
+  gap: 16px;
+}
+.landing-navbar .landing-nav-main {
+  justify-content: center;
+  gap: clamp(4px, 1.2vw, 16px);
+}
+.landing-navbar .landing-nav-account {
+  flex-shrink: 0;
+}
+.landing-navbar .landing-nav-account button.landing-nav-register {
+  padding: 0 24px;
+  white-space: nowrap;
+}
+.app-nav-email {
+  display: none;
+}
+
+.landing-navbar ~ .dash-main {
+  width: min(94%, 1120px);
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+@media (max-width: 700px) {
+  .dash-shell .landing-navbar,
+  .admin-shell .landing-navbar {
+    grid-template-columns: 1fr auto;
+  }
 }

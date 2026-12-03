@@ -312,3 +312,26 @@ select {
 .notice-error { color: var(--red); border-color: #ffd0d6; background: #fff5f6; }
 .table-note { padding: 12px 18px; margin: 0; color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--line); }
 select:disabled { opacity: 0.6; cursor: not-allowed; }
+
+
+a.btn-solid {
+  display: inline-block;
+  text-decoration: none;
+}
+
+a.dash-btn {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.review-comment {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 0.85rem;
+  border: 1px solid #d4c9ef;
+  border-radius: 8px;
+}

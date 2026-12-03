@@ -50,24 +50,38 @@ class QuizRepository:
     result = self.client.rpc("save_quiz", params).execute().data
     return UUID(str(result))
 
-  def list_for_owner(self, handover_id: UUID, owner_id: str) -> list[QuizSummary]:
-    """Quizzes the user owns in one handover, newest first."""
-    rows = (
+  def list_for_handover(
+    self, handover_id: UUID, current_user_id: str, *, published_only: bool
+  ) -> list[QuizSummary]:
+    """Quizzes in one handover, newest first.
+
+    owner_id is only used to set is_mine; it is never returned.
+    """
+    query = (
       self.client.table("quizzes")
-      .select("id, title, status, question_count, updated_at")
+      .select("id, title, status, question_count, updated_at, owner_id")
       .eq("handover_id", str(handover_id))
-      .eq("owner_id", str(owner_id))
-      .order("updated_at", desc=True)
-      .execute()
-      .data
-    ) or []
-    return [QuizSummary(**row) for row in rows]
+    )
+    if published_only:
+      query = query.eq("status", "published")
+    rows = query.order("updated_at", desc=True).execute().data or []
+    return [
+      QuizSummary(
+        id=row["id"],
+        title=row["title"],
+        status=row["status"],
+        question_count=row["question_count"],
+        updated_at=row["updated_at"],
+        is_mine=str(row["owner_id"]) == str(current_user_id),
+      )
+      for row in rows
+    ]
 
   def get_access_info(self, quiz_id: UUID) -> dict | None:
-    """Return {id, handover_id, owner_id} or None if the quiz doesn't exist."""
+    """Return quiz metadata for authorization without loading questions."""
     rows = (
       self.client.table("quizzes")
-      .select("id, handover_id, owner_id")
+      .select("id, handover_id, owner_id, status")
       .eq("id", str(quiz_id))
       .limit(1)
       .execute()
@@ -112,3 +126,84 @@ class QuizRepository:
         for question in questions
       ],
     )
+
+  def get_with_answers(self, quiz_id: UUID) -> dict | None:
+    """A quiz with its correct answers. For grading only: never return this
+    to the browser before the person has submitted."""
+    rows = (
+      self.client.table("quizzes")
+      .select("id, handover_id, title, status, question_count")
+      .eq("id", str(quiz_id))
+      .limit(1)
+      .execute()
+      .data
+    )
+    if not rows:
+      return None
+    questions = (
+      self.client.table("quiz_questions")
+      .select("id, position, prompt, options, correct_index, explanation")
+      .eq("quiz_id", str(quiz_id))
+      .order("position")
+      .execute()
+      .data
+    ) or []
+    return {**rows[0], "questions": questions}
+
+  def save_attempt(
+    self, *, quiz_id: UUID, user_id: str, answers: list[dict], score: int, total: int
+  ) -> dict:
+    """Store one graded attempt. The service role writes it; people can only read their own."""
+    rows = (
+      self.client.table("quiz_attempts")
+      .insert(
+        {
+          "quiz_id": str(quiz_id),
+          "user_id": str(user_id),
+          "answers": answers,
+          "score": score,
+          "total": total,
+        }
+      )
+      .execute()
+      .data
+    )
+    return rows[0]
+
+  def list_attempts(self, quiz_id: UUID, user_id: str) -> list[dict]:
+    """The person's own past attempts at one quiz, newest first."""
+    return (
+      self.client.table("quiz_attempts")
+      .select("id, score, total, completed_at")
+      .eq("quiz_id", str(quiz_id))
+      .eq("user_id", str(user_id))
+      .order("completed_at", desc=True)
+      .execute()
+      .data
+    ) or []
+
+  def recent_assessment_results(self, quiz_id: UUID) -> list[dict]:
+    rows = (
+      self.client.table("quiz_attempts")
+      .select("id, user_id, score, total, completed_at")
+      .eq("quiz_id", str(quiz_id))
+      .order("completed_at", desc=True)
+      .limit(50)
+      .execute()
+      .data
+    ) or []
+    if not rows:
+      return []
+
+    profiles = (
+      self.client.table("profiles")
+      .select("id, full_name, email")
+      .in_("id", sorted({row["user_id"] for row in rows}))
+      .execute()
+      .data
+    ) or []
+    names = {row["id"]: row["full_name"] or row["email"] for row in profiles}
+    return [
+      {**row, "participant": names.get(row["user_id"]) or row["user_id"]}
+      for row in rows
+    ]

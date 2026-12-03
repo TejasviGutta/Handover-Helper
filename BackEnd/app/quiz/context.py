@@ -91,21 +91,3 @@ class SupabaseContextSource:
         ]
       )
     return _round_robin(per_doc, limit)
-
-
-def user_can_access_handover(client: Any, handover_id: UUID, user_id: str) -> bool:
-  """True if the user created the handover.
-
-    TODO(team): extend when handovers gets a user id for the incoming person,
-    or when roles (e.g. managers) should see every handover.
-    """
-  rows = (
-    client.table("handovers")
-    .select("id")
-    .eq("id", str(handover_id))
-    .eq("created_by", str(user_id))
-    .limit(1)
-    .execute()
-    .data
-  )
-  return bool(rows)

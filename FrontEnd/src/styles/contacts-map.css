@@ -1,0 +1,9 @@
+.contacts-map { margin-top: 24px; }
+.contacts-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; list-style: none; padding: 0; }
+.contacts-list li { border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; }
+.contacts-list h3 { margin: 0 0 4px; font-size: 1rem; }
+.contacts-list a { display: inline-block; color: #5236ab; overflow-wrap: anywhere; margin-bottom: 12px; }
+.contacts-list .contact-role { font-weight: 600; }
+.contact-responsibility { white-space: pre-wrap; overflow-wrap: anywhere; }
+.contacts-map fieldset { display: grid; gap: 12px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.contacts-map form { max-width: 600px; }
