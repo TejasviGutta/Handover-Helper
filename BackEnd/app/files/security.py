@@ -15,6 +15,7 @@
 # 5. For CSV and text: the file must be readable text, not hidden binary data
 
 import codecs
+import csv
 import io
 import os
 import re
@@ -71,6 +72,10 @@ def check_pdf(content):
     if not content.startswith(b"%PDF-"):
         raise FileRejected("File type not supported")
 
+    # Reject incomplete PDF documents
+    if b"%%EOF" not in content[-2048:]:
+        raise FileRejected("Invalid or incomplete PDF file")
+
 
 def check_office_zip(content, ext):
     """Checks a Word (.docx) or Excel (.xlsx) file.
@@ -109,6 +114,31 @@ def check_office_zip(content, ext):
                 if name.startswith("/") or ".." in name.split("/"):
                     raise FileRejected("File type not supported")
 
+            # Additional document security checks
+            for entry in entries:
+                name = entry.filename
+
+                # Reject unsafe internal file paths
+                if "\\" in name or ":" in name:
+                    raise FileRejected("Unsafe document contents")
+
+                # Reject encrypted internal files
+                if entry.flag_bits & 1:
+                    raise FileRejected("Encrypted documents are not supported")
+
+                # Reject embedded VBA macro projects
+                if name.lower().endswith("vbaproject.bin"):
+                    raise FileRejected("Macro-enabled documents are not allowed")
+
+            # Verify the integrity of the document archive
+            try:
+                corrupted_file = archive.testzip()
+            except Exception as error:
+                raise FileRejected("Invalid document archive") from error
+
+            if corrupted_file is not None:
+                raise FileRejected("Corrupted Word or Excel document")
+
     except zipfile.BadZipFile:
         # Starts like a zip but is broken or fake.
         raise FileRejected("File type not supported")
@@ -120,7 +150,7 @@ def check_text(content):
     These have no signature, so instead we look for signs of binary data.
     Programs and images contain zero bytes. Normal text never does.
     """
-    sample = content[:TEXT_SAMPLE_SIZE]
+    sample = content
 
     if b"\x00" in sample:
         raise FileRejected("File type not supported")
@@ -130,7 +160,12 @@ def check_text(content):
     # "final=False" stops it failing if the sample cuts a letter in half.
     for encoding in ("utf-8", "cp1252"):
         try:
-            codecs.getincrementaldecoder(encoding)().decode(sample, final=False)
+            text = codecs.getincrementaldecoder(encoding)().decode(sample, final=True)
+
+            # Reject hidden binary control characters
+            if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text):
+                raise FileRejected("Invalid text file contents")
+
             return
         except UnicodeDecodeError:
             continue
@@ -146,6 +181,19 @@ def check_signature(content, ext):
         check_office_zip(content, ext)
     elif ext in (".csv", ".txt"):
         check_text(content)
+
+        # Validate CSV formatting
+        if ext == ".csv":
+            try:
+                text = content.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = content.decode("cp1252")
+
+            try:
+                for row in csv.reader(io.StringIO(text, newline=""), strict=True):
+                    pass
+            except csv.Error as error:
+                raise FileRejected("Invalid CSV file") from error
 
 
 def make_storage_name(ext):
