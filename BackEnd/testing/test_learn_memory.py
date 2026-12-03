@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.auth import get_current_user
 from app.main import app
+from app.ai.learn_answer import LearnAnswer
 
 USER = SimpleNamespace(id=str(uuid4()), email='owner@example.test', role='employee')
 DOC, CONV, REQ = (str(uuid4()) for _ in range(3))
@@ -41,7 +42,7 @@ def test_followup_saves_only_redacted_pair_and_restores_messages():
     db = MagicMock()
     db.rpc.return_value.execute.return_value.data = [{**PAIR[0], 'content': 'safe question'}, PAIR[1]]
     history = [{'role': 'user', 'content': 'Previous question'}, {'role': 'assistant', 'content': 'Previous answer'}]
-    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', side_effect=[[], history, PAIR]), patch('app.routers.learn._safe_chat_text', side_effect=['safe question', 'safe answer']), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS) as search, patch('app.routers.learn.answer_with_context', return_value='raw answer') as model, patch('app.routers.learn.get_client', return_value=db):
+    with TestClient(app) as c, patch('app.routers.learn._conversation', return_value={}), patch('app.routers.learn._messages', side_effect=[[], history, PAIR]), patch('app.routers.learn._safe_chat_text', side_effect=['safe question', 'safe answer']), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS) as search, patch('app.routers.learn.answer_with_context', return_value=LearnAnswer('answered', 'raw answer')) as model, patch('app.routers.learn.get_client', return_value=db):
         assert post(c).status_code == 200
         assert c.get(f'/learn/conversations/{CONV}/messages', params={'document_id': DOC}).json()['messages'] == PAIR
     assert model.call_args.args == ('safe question', CHUNKS, history)
@@ -51,7 +52,7 @@ def test_followup_saves_only_redacted_pair_and_restores_messages():
 
 
 def test_retry_returns_saved_pair_without_model():
-    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=PAIR), patch('app.routers.learn._safe_chat_text', return_value='Question'), patch('app.routers.learn.answer_with_context') as model:
+    with TestClient(app) as c, patch('app.routers.learn._conversation', return_value={}), patch('app.routers.learn._messages', return_value=PAIR), patch('app.routers.learn._safe_chat_text', return_value='Question'), patch('app.routers.learn.answer_with_context') as model:
         assert post(c).json()['messages'] == PAIR
         model.assert_not_called()
 
@@ -59,7 +60,7 @@ def test_retry_returns_saved_pair_without_model():
 def test_reused_request_id_cannot_return_answer_to_different_question():
     with (
         TestClient(app) as client,
-        patch('app.routers.learn._conversation'),
+        patch('app.routers.learn._conversation', return_value={}),
         patch('app.routers.learn._messages', return_value=PAIR),
         patch('app.routers.learn._safe_chat_text', return_value='Different question'),
         patch('app.routers.learn.answer_with_context') as model,
@@ -94,14 +95,14 @@ def test_conversation_query_checks_owner_and_document():
 def test_model_and_save_failures_do_not_return_success():
     db = MagicMock()
     db.rpc.return_value.execute.side_effect = RuntimeError('database failure')
-    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn._safe_chat_text', side_effect=lambda text: text), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS), patch('app.routers.learn.answer_with_context', side_effect=RuntimeError('model')):
+    with TestClient(app) as c, patch('app.routers.learn._conversation', return_value={}), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn._safe_chat_text', side_effect=lambda text: text), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS), patch('app.routers.learn.answer_with_context', side_effect=RuntimeError('model')):
         assert post(c).status_code == 503
-    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn._safe_chat_text', side_effect=lambda text: text), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS), patch('app.routers.learn.answer_with_context', return_value='answer'), patch('app.routers.learn.get_client', return_value=db):
+    with TestClient(app) as c, patch('app.routers.learn._conversation', return_value={}), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn._safe_chat_text', side_effect=lambda text: text), patch('app.routers.learn.search_redacted_document', return_value=CHUNKS), patch('app.routers.learn.answer_with_context', return_value=LearnAnswer('answered', 'answer')), patch('app.routers.learn.get_client', return_value=db):
         assert post(c).status_code == 502
 
 
 def test_redaction_failure_never_calls_model():
-    with TestClient(app) as c, patch('app.routers.learn._conversation'), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn.redact_text', side_effect=RuntimeError('redactor')), patch('app.routers.learn.answer_with_context') as model:
+    with TestClient(app) as c, patch('app.routers.learn._conversation', return_value={}), patch('app.routers.learn._messages', return_value=[]), patch('app.routers.learn.redact_text', side_effect=RuntimeError('redactor')), patch('app.routers.learn.answer_with_context') as model:
         assert post(c).status_code == 503
         model.assert_not_called()
 
@@ -142,3 +143,38 @@ def test_missing_memory_table_is_reported_without_disabling_stateless_api():
 
     assert response.status_code == 200
     assert response.json() == {'conversations': [], 'memory_available': False}
+
+def test_human_evidence_scopes_answers_to_authorized_handover():
+    from app.routers.learn import _grounded_answer
+    from tests.fake_gaps_db import FakeGapsDB, gap_row
+
+    own, other = str(uuid4()), str(uuid4())
+    question = "What is the procedure?"
+    db = FakeGapsDB([
+        gap_row(other, question, status="answered", answer="Other handover"),
+        gap_row(own, question, status="dismissed", answer="Dismissed answer"),
+        gap_row(own, question, status="open"),
+        gap_row(own, question, status="answered", answer="Sensitive answer"),
+    ])
+    with (patch("app.routers.learn.get_client", return_value=db),
+          patch("app.routers.learn._safe_chat_text", return_value="[REDACTED]") as redact,
+          patch("app.routers.learn.answer_with_context") as model):
+        answer, sources = _grounded_answer({"id": own}, question, question, CHUNKS)
+    assert answer == LearnAnswer("answered", "[REDACTED]")
+    assert sources[0]["filename"] == "Answered knowledge gap"
+    assert [call.args[0] for call in redact.call_args_list] == ["Sensitive answer", question]
+    model.assert_not_called()
+
+
+def test_technical_failure_and_denied_request_never_record_gap():
+    from fastapi import HTTPException
+    with (TestClient(app) as client, patch("app.routers.learn.record_gap") as record,
+          patch("app.routers.learn._conversation", return_value={}) as access,
+          patch("app.routers.learn._messages", return_value=[]),
+          patch("app.routers.learn._safe_chat_text", side_effect=lambda text: text),
+          patch("app.routers.learn.search_redacted_document", return_value=CHUNKS),
+          patch("app.routers.learn.answer_with_context", side_effect=TimeoutError)):
+        assert post(client).status_code == 503
+        access.side_effect = HTTPException(404)
+        assert post(client).status_code == 404
+        record.assert_not_called()
