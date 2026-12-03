@@ -1,4 +1,6 @@
-import { Link, NavLink } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { canAuthorQuizzes } from "../lib/roles.js";
+import { useRole } from "../lib/useRole.js";
 import "../styles/dashboard.css";
 import "../styles/admin.css";
 import "../styles/landing.css";
@@ -20,6 +22,10 @@ function moveNavbarGlow(event) {
 const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
 
 export function HandoverNavbar({ showAdmin, email, onSignOut, signingOut = false }) {
+  const { role } = useRole();
+  const { pathname } = useLocation();
+  const quizActive = ["/create-quiz", "/take-quiz"].includes(pathname.replace(/\/$/, ""));
+
   return (
     <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
       <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
@@ -29,7 +35,13 @@ export function HandoverNavbar({ showAdmin, email, onSignOut, signingOut = false
         <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
         <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
         <NavLink to="/learn" className={navClass}>Learn</NavLink>
-        <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
+        <Link
+          to={canAuthorQuizzes(role) ? "/create-quiz" : "/take-quiz"}
+          className={quizActive ? "is-active" : undefined}
+          aria-current={quizActive ? "page" : undefined}
+        >
+          Quizzes
+        </Link>
         {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
       </div>
       <div className="landing-nav-group landing-nav-account">
@@ -51,7 +63,11 @@ export function HandoverHeading({ title, children }) {
   );
 }
 
-const STEPS = ["Gather", "Learn", "Close the gaps"];
+const STEPS = [
+  { label: "Gather", path: "/upload" },
+  { label: "Learn", path: "/learn" },
+  { label: "Close the gaps", path: "/close-gaps" },
+];
 
 function stepLabel(number, label, isCurrent) {
   return (
@@ -70,7 +86,7 @@ export function StepTracker({ currentStep }) {
       aria-label="Handover steps"
       className="m-0 grid list-none grid-cols-3 gap-2 p-0 sm:gap-3"
     >
-      {STEPS.map((label, index) => {
+      {STEPS.map(({ label, path }, index) => {
         const number = index + 1;
         const isCurrent = number === currentStep;
 
@@ -84,11 +100,9 @@ export function StepTracker({ currentStep }) {
                 : "bg-white text-gray-600 shadow-sm"
             }`}
           >
-            {number <= 2 ? (
-              <Link className="flex w-full items-center justify-center gap-2 text-inherit no-underline sm:justify-start" to={number === 1 ? "/upload" : "/learn"}>
-                {stepLabel(number, label, isCurrent)}
-              </Link>
-            ) : stepLabel(number, label, isCurrent)}
+            <Link className="flex w-full items-center justify-center gap-2 text-inherit no-underline sm:justify-start" to={path}>
+              {stepLabel(number, label, isCurrent)}
+            </Link>
           </li>
         );
       })}

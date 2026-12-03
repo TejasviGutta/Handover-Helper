@@ -1,29 +1,23 @@
+import { QuizTabs } from "../components/QuizNavigation.jsx";
 import { useEffect, useState } from "react";
-import { Link, NavLink, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { useRole } from "../lib/useRole.js";
-import { canAccessAdmin } from "../lib/roles.js";
+import { canAccessAdmin, canAuthorQuizzes } from "../lib/roles.js";
 import { handoverApi } from "../lib/handoverApi.js";
 import {
   ApiUnavailableError,
   getQuizToTake,
+  listAssessmentResults,
   listQuizAttempts,
   listQuizzes,
   submitQuizAttempt,
 } from "../lib/quizApi.js";
+import { HandoverNavbar, HandoverHeading, workflowMain } from "../components/HandoverPageChrome.jsx";
 import "../styles/dashboard.css";
 import "../styles/admin.css";
 import "../styles/create-quiz.css";
 import "../styles/landing.css";
-
-const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
-
-function moveNavbarGlow(event) {
-  if (event.pointerType !== "mouse") return;
-  const bounds = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
-  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
-}
 
 function errorMessage(error, fallback) {
   if (error instanceof ApiUnavailableError) {
@@ -48,6 +42,7 @@ export default function TakeQuiz() {
   // The graded result returned by the server after submitting.
   const [result, setResult] = useState(null);
   const [attempts, setAttempts] = useState([]);
+  const [assessment, setAssessment] = useState(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(null);
 
@@ -95,7 +90,22 @@ export default function TakeQuiz() {
     setQuizzes(null);
     setQuiz(null);
     setResult(null);
+    setAssessment(null);
     setMessage("");
+  }
+
+  async function reviewResults(item) {
+    setBusy(item.id);
+    setAssessment(null);
+    setMessage("");
+    try {
+      const rows = await listAssessmentResults(item.id);
+      setAssessment({ title: item.title, rows });
+    } catch (error) {
+      setMessage(errorMessage(error, "Assessment results could not be loaded."));
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function startQuiz(quizId) {
@@ -131,7 +141,7 @@ export default function TakeQuiz() {
       );
       setResult(graded);
       setMessage("");
-      listQuizAttempts(quiz.id).then(setAttempts).catch(() => {});
+      setAttempts((previous) => [{ ...graded, id: graded.attempt_id }, ...previous]);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
       setMessage(errorMessage(error, "Your answers could not be submitted. Please try again."));
@@ -151,34 +161,21 @@ export default function TakeQuiz() {
     ? Object.fromEntries(result.results.map((item) => [item.question_id, item]))
     : {};
   const allAnswered = quiz ? Object.keys(picks).length === quiz.questions.length : false;
+  const canReview = canAuthorQuizzes(role) && handovers.some(
+    (handover) => handover.id === handoverId && handover.can_write,
+  );
 
   return (
-    <div className="dash-shell admin-shell cq-shell">
-      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
-        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
-          H<span>H</span>
-        </Link>
-        <div className="landing-nav-group landing-nav-main">
-          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
-          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
-          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
-          {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
-        </div>
-        <div className="landing-nav-group landing-nav-account">
-          {email && <span className="app-nav-email">{email}</span>}
-          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
-            Sign out
-          </button>
-        </div>
-      </nav>
+    <div className="dash-shell admin-shell cq-shell quiz-page">
+      <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
 
-      <main className="dash-main admin-main cq-main">
-        <h1>{quiz ? quiz.title : "Take a quiz"}</h1>
-        <p className="dash-sub">
+      <main className={`cq-main quiz-main ${workflowMain}`}>
+        <HandoverHeading title={quiz ? quiz.title : "Take a quiz"}>
           {quiz
             ? "Pick one answer for every question, then submit to see your score."
             : "Choose a handover and a published quiz to test your knowledge."}
-        </p>
+        </HandoverHeading>
+        <QuizTabs handoverId={handoverId} />
         <div className="cq-status" role="status" aria-live="polite">
           {message}
         </div>
@@ -193,6 +190,7 @@ export default function TakeQuiz() {
               <select
                 id="take-handover"
                 value={handoverId}
+                disabled={Boolean(busy)}
                 onChange={(event) => selectHandover(event.target.value)}
               >
                 <option value="">Select a handover</option>
@@ -215,18 +213,48 @@ export default function TakeQuiz() {
                     <h3>{item.title}</h3>
                     <small>{item.question_count} questions</small>
                   </div>
-                  <button
-                    type="button"
-                    className="cq-primary"
-                    disabled={Boolean(busy)}
-                    aria-busy={busy === item.id}
-                    onClick={() => startQuiz(item.id)}
-                  >
-                    {busy === item.id ? "Opening…" : "Start quiz →"}
-                  </button>
+                  <div className="quiz-row-actions">
+                    {canReview && (
+                      <button type="button" disabled={Boolean(busy)} onClick={() => reviewResults(item)}>
+                        Review results
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="cq-primary"
+                      disabled={Boolean(busy)}
+                      aria-busy={busy === item.id}
+                      onClick={() => startQuiz(item.id)}
+                    >
+                      {busy === item.id ? "Loading…" : "Start quiz →"}
+                    </button>
+                  </div>
                 </div>
               </section>
             ))}
+            {canReview && assessment && (
+              <section className="dash-card cq-card">
+                <h2>{assessment.title} results</h2>
+                {assessment.rows.length === 0 ? (
+                  <p>No attempts submitted yet.</p>
+                ) : (
+                  <>
+                    <p>Showing the 50 most recent attempts.</p>
+                    <ul className="quiz-result-list">
+                      {assessment.rows.map((attempt) => (
+                        <li key={attempt.id}>
+                          <strong>{attempt.participant}</strong>
+                          <span>{attempt.score} / {attempt.total} ({attempt.percent}%)</span>
+                          <time dateTime={attempt.completed_at}>
+                            {new Date(attempt.completed_at).toLocaleString()}
+                          </time>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </section>
+            )}
           </div>
         )}
 

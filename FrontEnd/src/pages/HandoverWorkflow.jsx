@@ -1,5 +1,6 @@
+import { HandoverNavbar } from "../components/HandoverPageChrome.jsx";
 import { useEffect, useState } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { handoverApi as api } from "../lib/handoverApi.js";
 import { useRole } from "../lib/useRole.js";
@@ -15,21 +16,6 @@ const statuses = {
   changes_requested: "Changes requested",
   approved: "Approved",
 };
-
-function moveNavbarGlow(event) {
-  if (event.pointerType !== "mouse") return;
-  const bounds = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.style.setProperty(
-    "--glow-x",
-    `${event.clientX - bounds.left}px`,
-  );
-  event.currentTarget.style.setProperty(
-    "--glow-y",
-    `${event.clientY - bounds.top}px`,
-  );
-}
-
-const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
 
 export default function HandoverWorkflow() {
   const { handoverId } = useParams();
@@ -88,46 +74,7 @@ export default function HandoverWorkflow() {
 
   return (
     <div className="dash-shell">
-      <nav
-        className="landing-navbar"
-        aria-label="Main"
-        onPointerMove={moveNavbarGlow}
-      >
-        <Link
-          className="landing-nav-brand"
-          to="/dashboard"
-          aria-label="Handover Helper dashboard"
-        >
-          H<span>H</span>
-        </Link>
-        <div className="landing-nav-group landing-nav-main">
-          <NavLink to="/dashboard" className={navClass}>
-            Dashboard
-          </NavLink>
-          <NavLink to="/upload" className={navClass}>
-            Upload Files
-          </NavLink>
-          <NavLink to="/learn" className={navClass}>Learn</NavLink>
-          <NavLink to="/create-quiz" className={navClass}>
-            Quizzes
-          </NavLink>
-          {showAdmin && (
-            <NavLink to="/admin" className={navClass}>
-              Admin
-            </NavLink>
-          )}
-        </div>
-        <div className="landing-nav-group landing-nav-account">
-          {email && <span className="app-nav-email">{email}</span>}
-          <button
-            type="button"
-            className="landing-nav-register"
-            onClick={handleSignOut}
-          >
-            Sign out
-          </button>
-        </div>
-      </nav>
+      <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
       <main className="dash-main workflow">
         <h1>{handover?.project_name ?? "Handover"}</h1>
         {loading && <p role="status">Loading handover…</p>}

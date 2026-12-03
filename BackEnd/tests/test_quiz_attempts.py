@@ -12,6 +12,7 @@ from app.auth import get_current_user
 from app.quiz.grading import UnknownQuestionError, grade, percent_of
 from app.quiz.schemas import AnswerIn
 from app.routers.quizzes import get_db, router
+from app.schemas import Role
 from tests import fake_access
 from tests.fake_access import DEPARTING_EMAIL, INCOMING_EMAIL, make_user
 from tests.fake_db import FakeDB, FakeQuery
@@ -205,3 +206,21 @@ def test_attempts_list_only_shows_my_own(db):
   })
   res = make_client(db, INCOMING).get(f"/quizzes/{QUIZ}/attempts")
   assert res.status_code == 200 and len(res.json()) == 1
+
+
+@pytest.mark.parametrize(("reviewer", "expected"), [
+  (make_user("admin", "admin@example.com", Role.admin), 200),
+  (make_user("manager", DEPARTING_EMAIL, Role.manager), 200),
+  (make_user("manager", "other@example.com", Role.manager), 404),
+  (INCOMING, 403),
+])
+def test_assessment_results_are_scoped_to_authorized_reviewers(db, reviewer, expected):
+  db.tables["profiles"] = [{"id": INCOMING.id, "full_name": "Incoming Employee", "email": INCOMING_EMAIL}]
+  make_client(db, INCOMING).post(f"/quizzes/{QUIZ}/attempts", json=answers((Q1, 1)))
+  response = make_client(db, reviewer).get(f"/quizzes/{QUIZ}/results")
+  assert response.status_code == expected
+  if expected == 200:
+    result, = response.json()
+    assert result["participant"] == "Incoming Employee"
+    assert result["score"] == 1 and result["total"] == 3
+    assert "answers" not in result

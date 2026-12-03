@@ -50,19 +50,21 @@ class QuizRepository:
     result = self.client.rpc("save_quiz", params).execute().data
     return UUID(str(result))
 
-  def list_for_handover(self, handover_id: UUID, current_user_id: str) -> list[QuizSummary]:
-    """All quizzes in one handover, newest first.
+  def list_for_handover(
+    self, handover_id: UUID, current_user_id: str, *, published_only: bool
+  ) -> list[QuizSummary]:
+    """Quizzes in one handover, newest first.
 
     owner_id is only used to set is_mine; it is never returned.
     """
-    rows = (
+    query = (
       self.client.table("quizzes")
       .select("id, title, status, question_count, updated_at, owner_id")
       .eq("handover_id", str(handover_id))
-      .order("updated_at", desc=True)
-      .execute()
-      .data
-    ) or []
+    )
+    if published_only:
+      query = query.eq("status", "published")
+    rows = query.order("updated_at", desc=True).execute().data or []
     return [
       QuizSummary(
         id=row["id"],
@@ -76,10 +78,10 @@ class QuizRepository:
     ]
 
   def get_access_info(self, quiz_id: UUID) -> dict | None:
-    """Return {id, handover_id, owner_id} or None if the quiz doesn't exist."""
+    """Return quiz metadata for authorization without loading questions."""
     rows = (
       self.client.table("quizzes")
-      .select("id, handover_id, owner_id")
+      .select("id, handover_id, owner_id, status")
       .eq("id", str(quiz_id))
       .limit(1)
       .execute()
@@ -179,3 +181,29 @@ class QuizRepository:
       .execute()
       .data
     ) or []
+
+  def recent_assessment_results(self, quiz_id: UUID) -> list[dict]:
+    rows = (
+      self.client.table("quiz_attempts")
+      .select("id, user_id, score, total, completed_at")
+      .eq("quiz_id", str(quiz_id))
+      .order("completed_at", desc=True)
+      .limit(50)
+      .execute()
+      .data
+    ) or []
+    if not rows:
+      return []
+
+    profiles = (
+      self.client.table("profiles")
+      .select("id, full_name, email")
+      .in_("id", sorted({row["user_id"] for row in rows}))
+      .execute()
+      .data
+    ) or []
+    names = {row["id"]: row["full_name"] or row["email"] for row in profiles}
+    return [
+      {**row, "participant": names.get(row["user_id"]) or row["user_id"]}
+      for row in rows
+    ]

@@ -118,3 +118,7 @@ export function submitQuizAttempt(quizId, answers, options) {
 export function listQuizAttempts(quizId, options) {
   return request(`/quizzes/${encodeURIComponent(quizId)}/attempts`, options);
 }
+
+export function listAssessmentResults(quizId, options) {
+  return request(`/quizzes/${encodeURIComponent(quizId)}/results`, options);
+}
