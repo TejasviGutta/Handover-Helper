@@ -1,5 +1,102 @@
 # Handover Helper
 
+## Run the application with Docker Compose
+
+Use Docker Desktop in Linux container mode or Docker Engine with Compose v2.
+The first build needs access to Docker Hub, npm, PyPI, PyTorch and GitHub.
+The first start also downloads the embedding model from Hugging Face and the
+two Qwen model tags from Ollama. Allow about 5 GB for Qwen alone, plus images,
+embedding cache, build cache and the document index. The existing Supabase
+project must be reachable from both the browser and FastAPI.
+
+From the repository root, copy `.env.example` to `.env`. Set the project URL,
+public publishable key and backend service-role key for the same project.
+Alternatively, add `--env-file BackEnd/.env` after `docker compose` in the
+commands below to use an existing backend configuration. Only the URL and
+publishable key are passed to Vite. Rebuild the frontend if either changes.
+The service key is supplied to FastAPI at runtime. Avoid sharing the output
+of an expanded Compose configuration. Startup runs no database migrations.
+
+### First startup and existing documents
+
+1. Build the images with `docker compose build`.
+2. **If this installation has an existing index**, choose one of the two
+   procedures below before relying on Learn. Compose uses a new named volume.
+   It does not move the checkout's `chroma_data` into that volume on startup.
+3. Start the CPU stack with `docker compose up -d`. Check
+   `docker compose ps -a` and follow `docker compose logs -f model-init backend`.
+   The initializer checks each configured tag and pulls missing models. Its
+   successful exit is expected. FastAPI loads MiniLM before its health check
+   passes. Nginx starts once the backend is healthy.
+4. Open <http://localhost:8080>. Check <http://localhost:8080/api/health>.
+   Nginx serves the React build, including deep links, and forwards `/api/`
+   to the private FastAPI service. Only the frontend publishes a loopback port.
+   Set `APP_PORT` if 8080 is occupied. If using Supabase email links, the
+   deployment origin must already be allowed in the project's redirect settings.
+
+**Copy an existing index.** Stop the local FastAPI process and all other
+writers before taking a backup of the entire `chroma_data` directory,
+including SQLite and segment files. Keep that backup. With the Compose backend
+also stopped, import the quiescent directory into an empty Docker volume.
+This PowerShell example mounts the source read-only and refuses to overwrite
+an existing destination. A failed copy can leave a partial destination. Keep
+it offline and use a fresh empty Chroma volume before retrying.
+
+```powershell
+$indexSource = (Resolve-Path ./chroma_data).Path
+docker compose run --rm --no-deps -v "${indexSource}:/source:ro" backend sh -ec 'test -s /source/chroma.sqlite3 && test -z "$(ls -A /srv/chroma_data)" && cp -R /source/. /srv/chroma_data/ && diff -qr /source /srv/chroma_data'
+```
+
+**Rebuild from authorized redacted text.** When starting with a fresh volume
+or migrating an incompatible index, retain the old directory and its backup.
+Sign in, list the documents available to that user in Learn, and index each
+required document using the existing Learn indexing control or authenticated
+`POST /api/learn/documents/{document_id}/index`. Verify each is indexed and
+ask a document-backed question before retiring the old installation. Repeat
+for other authorized handovers as needed. This path reuses saved redacted
+text and stable chunk IDs. It requires no re-upload or bulk service-key script.
+
+### Models, GPU and persistence
+
+CPU mode is the default. Learn and guide generation use `qwen3:4b`. Quizzes
+use `qwen3:4b-instruct`. The model variables in `.env.example` configure both
+the pull step and their consumers. Ollama loads one model at a time. FastAPI
+runs one worker for its embedded Chroma store and in-memory guide jobs.
+On a host with NVIDIA container support, enable GPU access for Ollama with:
+
+```sh
+docker compose -f compose.yaml -f compose.gpu.yaml up -d
+```
+
+If the CUDA runner crashes, use `docker compose up -d --force-recreate ollama`
+without the GPU file and retry the request. Check `docker compose exec ollama
+ollama ps` during inference for the active processor.
+
+| Storage | Contents | Lifetime |
+| --- | --- | --- |
+| `chroma` | Local Chroma database and vector segments | Named volume |
+| `embeddings` | MiniLM and Hugging Face cache | Named volume |
+| `ollama_models` | Ollama manifests and model blobs | Named volume |
+| Cloud Supabase | Auth, handovers, documents, conversations, gaps, guides and quizzes | Existing cloud project |
+
+Use `docker compose down` to shut down and `docker compose up -d` to start
+again with the same volumes. Use the same Compose files when restarting in GPU
+mode. The `down -v` option deletes the named volumes. Download generated draft
+PDFs while the generation job is active. Server restarts expire these jobs.
+
+### Troubleshooting
+
+- For startup failures inspect `docker compose ps -a` and the failing service's
+  logs. A model pull error blocks backend startup. Once connectivity is
+  restored, rerun `docker compose up -d`. A registry EOF during build or pull
+  requires connectivity to the registry's blob CDN as well as its API.
+- If older documents appear without vectors, follow the import or authorized
+  reindex procedure above. Never share a writable index between two backends.
+- For sign-in or handover loading failures, check the backend health URL,
+  matching Supabase project values and browser network responses for `/api/`.
+- Use `docker stats --no-stream` for live consumption and
+  `docker system df -v` for image, volume and build-cache usage.
+
 ## Contacts map
 
 Each handover page includes contacts with a name, email, role or team, and
