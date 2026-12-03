@@ -7,6 +7,10 @@
 !**/.env.example
 
 chroma_data/
+# Local Chroma backups and other local databases
+chroma_data.backup*/
+chroma_data_*/
+*.sqlite3
 __pycache__/
 *.pyc
 
