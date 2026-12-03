@@ -1,7 +1,23 @@
 .dash-shell {
-  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: clip;
+  overscroll-behavior: none;
   background: #f6f5fb;
   color: var(--ink);
+}
+.dash-shell > .landing-navbar { flex-shrink: 0; }
+.dash-shell > main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+html:has(#root > .dash-shell) {
+  overflow: clip;
+  overscroll-behavior: none;
 }
 .dash-top {
   display: flex;

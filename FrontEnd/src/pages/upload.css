@@ -47,3 +47,45 @@
     cursor: pointer;
   }
 }
+
+/* Keep workflow controls consistent even when global login input rules are loaded. */
+.workflow-field {
+  @apply rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900;
+}
+
+.workflow-field:focus {
+  @apply border-brand-red outline-none ring-2 ring-red-200;
+}
+
+.upload-main {
+  display: flex;
+  flex-direction: column;
+}
+
+.upload-main > :not(.upload-workspace),
+.upload-card > :not(.upload-results) {
+  flex-shrink: 0;
+}
+
+.upload-workspace {
+  min-height: 0;
+}
+
+.upload-card {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+}
+
+.upload-results {
+  min-height: 64px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+
+@media (max-width: 760px), (max-height: 760px) {
+  .upload-main {
+    padding-block: 16px;
+  }
+}
