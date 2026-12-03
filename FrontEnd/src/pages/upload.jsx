@@ -5,13 +5,11 @@ import { Link, useNavigate } from "react-router-dom";
 // Pull in the ready-made drag-and-drop tool we installed.
 import { useDropzone } from "react-dropzone";
 import { supabase } from "../lib/supabaseClient.js";
-import { handoverApi } from "../lib/handoverApi.js";
+import { apiRoot, handoverApi } from "../lib/handoverApi.js";
 import { useRole } from "../lib/useRole.js";
 import { canAccessAdmin } from "../lib/roles.js";
 
 import { HandoverHeading, HandoverNavbar, StepTracker, workflowCard, workflowMain, workflowPrimary, workflowSecondary } from "../components/HandoverPageChrome.jsx";
-
-const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
@@ -276,7 +274,7 @@ export default function UploadPage() {
       });
     };
 
-    xhr.open("POST", `${API_URL}/files/upload`);
+    xhr.open("POST", `${apiRoot}/files/upload`);
     xhr.setRequestHeader(
       "Authorization",
       `Bearer ${token}`
@@ -335,7 +333,7 @@ export default function UploadPage() {
       const token = data.session?.access_token;
       if (!token) throw new Error("Please sign in to delete files.");
 
-      const response = await fetch(`${API_URL}/files/${item.documentId}`, {
+      const response = await fetch(`${apiRoot}/files/${item.documentId}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });

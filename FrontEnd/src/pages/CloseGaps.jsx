@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { useRole } from "../lib/useRole.js";
 import { canAccessAdmin } from "../lib/roles.js";
@@ -12,6 +12,7 @@ import {
   updateGapStatus,
 } from "../lib/gapsApi.js";
 import { DEMO_HANDOVER_ID } from "../lib/mockGaps.js";
+import { HandoverNavbar } from "../components/HandoverPageChrome.jsx";
 import "../styles/dashboard.css";
 import "../styles/admin.css";
 import "../styles/create-quiz.css";
@@ -25,15 +26,6 @@ const FILTERS = [
 ];
 
 const STATUS_LABELS = { open: "Open", answered: "Answered", dismissed: "Not needed" };
-
-function moveNavbarGlow(event) {
-  if (event.pointerType !== "mouse") return;
-  const bounds = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
-  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
-}
-
-const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
 
 // A missing flag means the backend didn't say, so allow it.
 function allowed(flag) {
@@ -526,23 +518,7 @@ export default function CloseGaps() {
 
   return (
     <div className="dash-shell admin-shell cq-shell gaps-shell">
-      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
-        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
-          H<span>H</span>
-        </Link>
-        <div className="landing-nav-group landing-nav-main">
-          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
-          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
-          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
-          {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
-        </div>
-        <div className="landing-nav-group landing-nav-account">
-          {email && <span className="app-nav-email">{email}</span>}
-          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
-            Sign out
-          </button>
-        </div>
-      </nav>
+      <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
 
       <main className="dash-main admin-main cq-main gaps-main">
         <h1>Close the gaps</h1>
@@ -551,7 +527,7 @@ export default function CloseGaps() {
         <ol className="cq-steps" aria-label="Handover steps">
           <li><Link to="/upload"><span aria-hidden="true">1</span>Gather</Link></li>
           <li><Link to="/learn"><span aria-hidden="true">2</span>Learn</Link></li>
-          <li aria-current="step"><span aria-hidden="true">3</span>Close the gaps</li>
+          <li aria-current="step"><Link to="/close-gaps"><span aria-hidden="true">3</span>Close the gaps</Link></li>
         </ol>
 
         {demo && (

@@ -16,7 +16,7 @@ TEAMMATE = "user_456"
 OUTSIDER = "user_789"
 
 USERS = {
-  OWNER: make_user(OWNER, DEPARTING_EMAIL),
+  OWNER: make_user(OWNER, DEPARTING_EMAIL, role=Role.manager),
   TEAMMATE: make_user(TEAMMATE, INCOMING_EMAIL),
   OUTSIDER: make_user(OUTSIDER, "outsider@example.com"),
 }
@@ -93,7 +93,7 @@ def test_includes_other_owners_with_is_mine_and_no_owner_details():
 
 
 def test_is_mine_is_relative_to_the_caller():
-  db = make_db([quiz("01", title="Owner's")])
+  db = make_db([quiz("01", title="Owner's", status="published")])
   response = client_for(db, TEAMMATE).get("/quizzes", params={"handover_id": HANDOVER})
 
   assert response.status_code == 200
@@ -111,6 +111,18 @@ def test_member_and_viewer_can_list(monkeypatch):
   assert client_for(db, app_viewer).get(
     "/quizzes", params={"handover_id": HANDOVER}
   ).status_code == 200
+
+
+def test_employee_list_only_contains_published_quizzes_from_the_requested_handover():
+  db = make_db([
+    quiz("01", title="Draft"),
+    quiz("02", title="Published", status="published"),
+    quiz("03", handover_id=OTHER_HANDOVER, title="Other handover", status="published"),
+  ])
+  response = client_for(db, TEAMMATE).get("/quizzes", params={"handover_id": HANDOVER})
+
+  assert response.status_code == 200
+  assert [row["title"] for row in response.json()] == ["Published"]
 
 
 def test_admin_can_list_any_handover():

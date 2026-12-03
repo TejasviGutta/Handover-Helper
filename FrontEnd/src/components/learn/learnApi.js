@@ -1,6 +1,5 @@
 import { supabase } from "../../lib/supabaseClient.js";
-
-const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
+import { apiRoot } from "../../lib/handoverApi.js";
 
 async function authorizedRequest(path, { method = "GET", body, signal } = {}) {
   const { data, error } = await supabase.auth.getSession();
@@ -10,7 +9,7 @@ async function authorizedRequest(path, { method = "GET", body, signal } = {}) {
     throw failure;
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(apiRoot + path, {
     method,
     headers: {
       Authorization: `Bearer ${data.session.access_token}`,

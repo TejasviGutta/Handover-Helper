@@ -21,10 +21,10 @@ MEMBER_VIEWER = "user_viewer"
 OUTSIDER = "someone_else"
 
 USERS = {
-  OWNER: make_user(OWNER, DEPARTING_EMAIL),
-  TEAMMATE: make_user(TEAMMATE, INCOMING_EMAIL),
-  MEMBER_VIEWER: make_user(MEMBER_VIEWER, "member@example.com"),
-  OUTSIDER: make_user(OUTSIDER, "outsider@example.com"),
+  OWNER: make_user(OWNER, DEPARTING_EMAIL, role=Role.manager),
+  TEAMMATE: make_user(TEAMMATE, INCOMING_EMAIL, role=Role.manager),
+  MEMBER_VIEWER: make_user(MEMBER_VIEWER, "member@example.com", role=Role.manager),
+  OUTSIDER: make_user(OUTSIDER, "outsider@example.com", role=Role.manager),
 }
 
 
@@ -168,10 +168,25 @@ def test_other_user_cannot_load_quiz(db):
   assert client_for(db, OUTSIDER).get(f"/quizzes/{quiz_id}").status_code == 404
 
 
-@pytest.mark.parametrize("reader", [TEAMMATE, MEMBER_VIEWER])
-def test_handover_participants_can_load_quiz(db, reader):
+@pytest.mark.parametrize(("reader", "expected"), [
+  (TEAMMATE, 200),
+  (MEMBER_VIEWER, 403),
+  (make_user("admin_1", "admin@example.com", role=Role.admin), 200),
+])
+def test_answer_key_requires_author_role_and_handover_write_access(db, reader, expected):
   quiz_id = create(db).json()["id"]
-  assert client_for(db, reader).get(f"/quizzes/{quiz_id}").status_code == 200
+  assert client_for(db, reader).get(f"/quizzes/{quiz_id}").status_code == expected
+
+
+def test_employee_cannot_author_even_as_quiz_owner_and_handover_participant(db):
+  quiz_id = create(db).json()["id"]
+  client = client_for(db, make_user(OWNER, DEPARTING_EMAIL))
+  assert client.get(f"/quizzes/{quiz_id}").status_code == 403
+  assert client.post("/quizzes", json=body()).status_code == 403
+  assert client.post("/quizzes", json=body(status="published")).status_code == 403
+  assert client.put(f"/quizzes/{quiz_id}", json=update_body()).status_code == 403
+  assert client.put(f"/quizzes/{quiz_id}", json=update_body(status="published")).status_code == 403
+  assert db.tables["quizzes"][0]["status"] == "draft"
 
 
 def test_quiz_in_unknown_handover_is_404(db, monkeypatch):

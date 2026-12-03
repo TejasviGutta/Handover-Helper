@@ -22,10 +22,10 @@ BODY = {"handover_id": HANDOVER, "document_ids": [DOC_A], "num_questions": 3}
 
 
 USERS = {
-  OWNER: make_user(OWNER, DEPARTING_EMAIL),
+  OWNER: make_user(OWNER, DEPARTING_EMAIL, role=Role.manager),
   "incoming": make_user("user_456", INCOMING_EMAIL),
-  "member_viewer": make_user("user_viewer", "member@example.com"),
-  "someone_else": make_user("someone_else", "outsider@example.com"),
+  "member_viewer": make_user("user_viewer", "member@example.com", role=Role.manager),
+  "someone_else": make_user("someone_else", "outsider@example.com", role=Role.manager),
 }
 
 
@@ -83,14 +83,14 @@ def test_other_user_gets_404(db):
   assert res.status_code == 404
 
 
-@pytest.mark.parametrize("reader", [
-  "incoming",
-  "member_viewer",
-  make_user("user_456", INCOMING_EMAIL, role=Role.viewer),
-  make_user("admin_1", "admin@example.com", role=Role.admin),
+@pytest.mark.parametrize(("reader", "expected"), [
+  ("incoming", 403),
+  ("member_viewer", 403),
+  (make_user("user_456", INCOMING_EMAIL, role=Role.viewer), 403),
+  (make_user("admin_1", "admin@example.com", role=Role.admin), 200),
 ])
-def test_anyone_with_handover_access_can_generate(db, reader):
-  assert make_client(db, user_id=reader).post("/quizzes/generate", json=BODY).status_code == 200
+def test_generate_requires_author_role_and_handover_write_access(db, reader, expected):
+  assert make_client(db, user_id=reader).post("/quizzes/generate", json=BODY).status_code == expected
 
 
 def test_unredacted_document_is_rejected(db):
