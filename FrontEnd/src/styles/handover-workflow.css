@@ -23,3 +23,10 @@
 @media (max-width: 720px) {
   .workflow-columns { grid-template-columns: 1fr; }
 }
+.workflow-checklist { margin-top: 18px; }
+.workflow-checklist progress { width: 100%; height: 10px; }
+.workflow-checklist-items { padding: 0; margin: 12px 0; list-style: none; }
+.workflow-checklist-items li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.workflow-checklist-items label { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+.workflow .workflow-checklist-items input[type="checkbox"] { width: auto; }
+.workflow-checklist-items .is-done { text-decoration: line-through; opacity: .65; }

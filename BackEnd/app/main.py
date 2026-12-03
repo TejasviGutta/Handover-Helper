@@ -23,13 +23,14 @@ from fastapi import (
     Form,
     HTTPException,
     Request,
+    Response,
     UploadFile,
 )
 
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routers import handover_workflow, members, users
+from .routers import admin, checklist, contacts, gaps, handover_workflow, members, quizzes, users
 
 from app.files.security import (
     MAX_FILE_SIZE,
@@ -43,7 +44,8 @@ from app.files.extract import (
     extract_text,
 )
 
-from app.files.redact import redact_text
+from app.files.redact import find_pii, redact_text
+from app.documents.contacts import extract_contacts, save_extracted_contacts
 
 from app.files.storage import save_file
 
@@ -53,6 +55,7 @@ from app.files.downloads import (
     create_download_link,
     get_document,
 )
+from app.files.deletion import delete_document, delete_reason
 
 from app.audit import log_event
 from app.auth import get_current_user
@@ -90,7 +93,11 @@ app.include_router(members.router)
 app.include_router(handover_workflow.router)
 app.include_router(handover_workflow.directory_router)
 app.include_router(learn.router)
-
+app.include_router(quizzes.router)
+app.include_router(checklist.router)
+app.include_router(contacts.router)
+app.include_router(admin.router)
+app.include_router(gaps.router)
 
 # ---------------------------------------------------------
 # HELPERS
@@ -303,6 +310,15 @@ async def upload_file(
             detail="This file couldn't be processed. Please try again.",
         ) from error
 
+    contact_candidates = []
+    contacts_status = "extracted"
+    try:
+        contact_candidates = extract_contacts(text, person_finder=find_pii)
+    except Exception:
+        # Contact discovery must not prevent an otherwise successful upload.
+        contacts_status = "failed"
+        logger.warning("Contact extraction failed during document upload")
+
     # Original extracted text must never enter ChromaDB.
     del text
 
@@ -342,8 +358,20 @@ async def upload_file(
         ) from error
 
     # -----------------------------------------------------
-    # 6. AUDIT SUCCESSFUL UPLOAD
+    # 6. SAVE CONTACTS AND AUDIT SUCCESSFUL UPLOAD
     # -----------------------------------------------------
+
+    contacts_added = 0
+    if contacts_status != "failed":
+        try:
+            contacts_added = save_extracted_contacts(
+                contact_candidates, str(handover_id), str(record["id"]), user.id,
+            )
+            contacts_status = "saved"
+        except Exception:
+            contacts_status = "failed"
+            logger.warning("Saving extracted contacts failed for document %s", record["id"])
+    del contact_candidates
 
     log_event(
         "file.upload",
@@ -423,6 +451,8 @@ async def upload_file(
         "status": "uploaded",
         "indexing_status": indexing_status,
         "chunks_indexed": chunks_indexed,
+        "contacts_status": contacts_status,
+        "contacts_added": contacts_added,
         "hidden": summary,
         "document": record,
     }
@@ -538,3 +568,72 @@ def download_link(
         "file_name": document["original_name"],
         "expires_in_seconds": LINK_LIFETIME_SECONDS,
     }
+
+
+# ---------------------------------------------------------
+# DELETE A FILE
+# ---------------------------------------------------------
+
+@app.delete("/files/{document_id}", status_code=204)
+def delete_file(
+    document_id: uuid.UUID,
+    request: Request,
+    user=Depends(get_current_user),
+):
+    """Delete a file from the AI index, storage, and database."""
+
+    ip = client_ip(request)
+
+    try:
+        document = get_document(document_id)
+        reason = delete_reason(user, document) if document else None
+    except Exception as error:
+        logger.exception("Document lookup failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Something went wrong. Please try again.",
+        ) from error
+
+    if reason is None:
+        log_event(
+            "file.delete_denied",
+            user=user,
+            target_type="document",
+            target_id=document_id,
+            target_label=document["original_name"] if document else None,
+            details={"reason": "not_allowed" if document else "not_found"},
+            ip=ip,
+        )
+        raise HTTPException(status_code=404, detail="File not found")
+
+    try:
+        delete_document(document)
+    except Exception as error:
+        logger.exception("File deletion failed for document %s", document_id)
+        log_event(
+            "file.delete_failed",
+            user=user,
+            target_type="document",
+            target_id=document_id,
+            target_label=document["original_name"],
+            ip=ip,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete the file. Please try again.",
+        ) from error
+
+    log_event(
+        "file.delete",
+        user=user,
+        target_type="document",
+        target_id=document_id,
+        target_label=document["original_name"],
+        details={
+            "access": reason,
+            "handover_id": str(document["handover_id"]) if document.get("handover_id") else None,
+        },
+        ip=ip,
+    )
+
+    return Response(status_code=204)

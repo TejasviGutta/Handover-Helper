@@ -53,6 +53,30 @@
   background: rgb(255 255 255 / 20%);
 }
 
+/* Step links look the same as plain steps; only hover and keyboard focus
+   show that they are links. */
+.cq-steps li > a {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 6px;
+}
+
+.cq-steps li > a:hover {
+  color: #5236ab;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.cq-steps li > a:focus-visible {
+  outline: 2px solid #5236ab;
+  outline-offset: 4px;
+}
+
 .cq-status:not(:empty) {
   padding: 10px 14px;
   margin-bottom: 18px;
@@ -371,6 +395,12 @@
     text-align: center;
   }
 
+  .cq-steps li > a {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+
   .cq-settings {
     grid-template-columns: 1fr;
   }
@@ -382,4 +412,20 @@
   .cq-actions > button:first-child {
     margin-right: 0;
   }
+}
+
+.cq-main .cq-link-button {
+  display: inline-block;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #fff;
+  text-decoration: none;
+  background: #e31937;
+  border-radius: 8px;
+}
+
+.cq-main .cq-link-button:hover {
+  background: #c0142f;
 }
