@@ -1,16 +1,2 @@
-fastapi
-uvicorn[standard]
-pydantic-settings
-supabase
-httpx
+-r requirements-runtime.txt
 pytest
-python-multipart
-python-dotenv
-pymupdf
-python-docx
-openpyxl
-presidio-analyzer
-presidio-anonymizer
-chromadb
-sentence-transformers
-openai

@@ -14,19 +14,19 @@ Endpoints:
   POST /quizzes/{quiz_id}/attempts  submit answers; the server grades and saves them
   GET  /quizzes/{quiz_id}/attempts  the signed-in person's own past attempts
 
-Access uses the shared helpers in app.permissions:
-  read  (generate, list, get): handover_access
-  write (create, update):      handover_access + require_write_access
+Quiz authoring and results review require an admin or manager with write
+access to the handover. Learners can take published quizzes on their handovers.
 """
 
 import logging
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.auth import CurrentUser, get_current_user
+from app.auth import CurrentUser, get_current_user, require_roles
 from app.permissions import handover_access, require_write_access
+from app.schemas import Role
 from app.quiz.context import DocumentAccessError, SupabaseContextSource
 from app.quiz.generator import NoContextError, QuizGenerationError, QuizGenerator
 from app.quiz.repository import QuizRepository
@@ -36,6 +36,7 @@ from app.quiz.schemas import (
   AttemptResult,
   AttemptSubmit,
   AttemptSummary,
+  AssessmentResult,
   QuizCreate,
   QuizOut,
   QuizSave,
@@ -48,6 +49,8 @@ from app.quiz.grading import UnknownQuestionError, grade, percent_of
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/quizzes", tags=["quizzes"])
+QUIZ_AUTHOR_ROLES = (Role.admin, Role.manager)
+QuizAuthor = Annotated[CurrentUser, Depends(require_roles(*QUIZ_AUTHOR_ROLES))]
 
 
 def get_db() -> Any:
@@ -74,12 +77,12 @@ def get_quiz_repository(db: Any = Depends(get_db)) -> QuizRepository:
 @router.post("/generate", response_model=GenerateQuizResponse)
 def generate_quiz(
   request: GenerateQuizRequest,
-  user: CurrentUser = Depends(get_current_user),
+  user: QuizAuthor,
   generator: QuizGenerator = Depends(get_quiz_generator),
 ) -> GenerateQuizResponse:
   # The service role client bypasses RLS, so check access here.
   # handover_access raises 404 (not 403) so callers can't probe which handovers exist.
-  handover_access(request.handover_id, user)
+  require_write_access(handover_access(request.handover_id, user), user)
 
   try:
     return generator.generate(request)
@@ -153,7 +156,7 @@ def _save_or_500(repo: QuizRepository, **kwargs) -> UUID:
 @router.post("", response_model=QuizOut, status_code=status.HTTP_201_CREATED)
 def create_quiz(
   body: QuizCreate,
-  user: CurrentUser = Depends(get_current_user),
+  user: QuizAuthor,
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> QuizOut:
   handover = handover_access(body.handover_id, user)
@@ -174,8 +177,9 @@ def list_quizzes(
   user: CurrentUser = Depends(get_current_user),
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> list[QuizSummary]:
-  handover_access(handover_id, user)
-  quizzes = repo.list_for_handover(handover_id, user.id)
+  handover = handover_access(handover_id, user)
+  published_only = user.role not in QUIZ_AUTHOR_ROLES or handover["member_role"] == "viewer"
+  quizzes = repo.list_for_handover(handover_id, user.id, published_only=published_only)
   logger.info("quizzes listed: count=%d", len(quizzes))
   return quizzes
 
@@ -183,10 +187,10 @@ def list_quizzes(
 @router.get("/{quiz_id}", response_model=QuizOut)
 def get_quiz(
   quiz_id: UUID,
-  user: CurrentUser = Depends(get_current_user),
+  user: QuizAuthor,
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> QuizOut:
-  _load_accessible_quiz(repo, quiz_id, user)
+  _load_accessible_quiz(repo, quiz_id, user, write=True)
   quiz = repo.get(quiz_id)
   if quiz is None:
     raise _quiz_not_found()
@@ -197,7 +201,7 @@ def get_quiz(
 def update_quiz(
   quiz_id: UUID,
   body: QuizSave,
-  user: CurrentUser = Depends(get_current_user),
+  user: QuizAuthor,
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> QuizOut:
   info = _load_accessible_quiz(repo, quiz_id, user, write=True)
@@ -300,7 +304,9 @@ def list_attempts(
   user: CurrentUser = Depends(get_current_user),
   repo: QuizRepository = Depends(get_quiz_repository),
 ) -> list[AttemptSummary]:
-  _load_accessible_quiz(repo, quiz_id, user)
+  info = _load_accessible_quiz(repo, quiz_id, user)
+  if info["status"] != "published":
+    raise _quiz_not_found()
   return [
     AttemptSummary(
       id=row["id"],
@@ -310,4 +316,17 @@ def list_attempts(
       completed_at=row["completed_at"],
     )
     for row in repo.list_attempts(quiz_id, user.id)
+  ]
+
+
+@router.get("/{quiz_id}/results", response_model=list[AssessmentResult])
+def assessment_results(
+  quiz_id: UUID,
+  user: QuizAuthor,
+  repo: QuizRepository = Depends(get_quiz_repository),
+) -> list[AssessmentResult]:
+  _load_accessible_quiz(repo, quiz_id, user, write=True)
+  return [
+    AssessmentResult(**row, percent=percent_of(row["score"], row["total"]))
+    for row in repo.recent_assessment_results(quiz_id)
   ]

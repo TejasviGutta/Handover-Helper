@@ -1,4 +1,3 @@
-
 """
 Handover Helper - Main FastAPI application.
 
@@ -30,7 +29,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
-from .routers import admin, checklist, contacts, gaps, handover_workflow, members, quizzes, users
+from .routers import admin, checklist, contacts, gaps, guide_generation, handover_workflow, members, quizzes, users
 
 from app.files.security import (
     MAX_FILE_SIZE,
@@ -92,6 +91,7 @@ app.include_router(users.router)
 app.include_router(members.router)
 app.include_router(handover_workflow.router)
 app.include_router(handover_workflow.directory_router)
+app.include_router(guide_generation.router)
 app.include_router(learn.router)
 app.include_router(quizzes.router)
 app.include_router(checklist.router)
@@ -212,12 +212,24 @@ async def upload_file(
     """
 
     ip = client_ip(request)
+    label = clean_label(file.filename)
     handover = fetch_handover(str(handover_id))
     if not handover or user.role == "viewer" or (
         user.role != "admin" and not matches_employee(user, handover.get("departing_employee"))
     ):
+        # Log blocked attempts. A pile of these from one person can mean
+        # someone is trying to find handovers they shouldn't see.
+        # Same 404 either way, so the message doesn't reveal which handovers exist.
+        log_event(
+            "file.upload_rejected",
+            user=user,
+            target_type="handover",
+            target_id=handover_id,
+            target_label=label,
+            details={"reason": "not_allowed_on_handover" if handover else "handover_not_found"},
+            ip=ip,
+        )
         raise HTTPException(404, "Handover not found.")
-    label = clean_label(file.filename)
 
     # -----------------------------------------------------
     # 1. READ FILE WITH SIZE LIMIT

@@ -1,14 +1,15 @@
 import { supabase } from "../../lib/supabaseClient.js";
-
-const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
+import { apiRoot } from "../../lib/handoverApi.js";
 
 async function authorizedRequest(path, { method = "GET", body, signal } = {}) {
   const { data, error } = await supabase.auth.getSession();
   if (error || !data.session?.access_token) {
-    throw new Error("Session expired. Please sign in again.");
+    const failure = new Error("Session expired. Please sign in again.");
+    failure.status = 401;
+    throw failure;
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(apiRoot + path, {
     method,
     headers: {
       Authorization: `Bearer ${data.session.access_token}`,
@@ -19,7 +20,9 @@ async function authorizedRequest(path, { method = "GET", body, signal } = {}) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(typeof payload.detail === "string" ? payload.detail : "Server request failed.");
+    const error = new Error(typeof payload.detail === "string" ? payload.detail : "Server request failed.");
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }

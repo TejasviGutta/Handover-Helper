@@ -1,4 +1,5 @@
-"""In-memory stand-in for the Supabase client, for the knowledge_gaps table only.
+"""In-memory stand-in for the Supabase client: knowledge_gaps, plus a read-only
+handovers table for project names and permissions.accessible_handover_ids.
 
 Mirrors the parts of supabase/migrations/202612020001_knowledge_gaps.sql that the
 code relies on: column defaults and the unique (handover_id, normalized_question)
@@ -38,16 +39,21 @@ def gap_row(handover_id, question, times_asked=1, status="open", answer=None,
 
 
 class _Query:
-  def __init__(self, db):
+  def __init__(self, db, name):
     self.db = db
+    self.name = name
     self.op = "select"
+    self.count = None
+    self.head = False
     self.values = None
     self.filters = []
     self.orders = []
     self.window = None
     self.max_rows = None
 
-  def select(self, *_):
+  def select(self, *_, count=None, head=None):
+    self.count = count
+    self.head = bool(head)
     return self
 
   def insert(self, values):
@@ -59,7 +65,12 @@ class _Query:
     return self
 
   def eq(self, column, value):
-    self.filters.append((column, str(value)))
+    self.filters.append((column, lambda v, want=str(value): str(v) == want))
+    return self
+
+  def in_(self, column, values):
+    allowed = {str(v) for v in values}
+    self.filters.append((column, lambda v: str(v) in allowed))
     return self
 
   def order(self, column, desc=False):
@@ -75,7 +86,7 @@ class _Query:
     return self
 
   def _matches(self, row):
-    return all(str(row.get(column)) == value for column, value in self.filters)
+    return all(test(row.get(column)) for column, test in self.filters)
 
   def execute(self):
     if self.op == "insert":
@@ -83,19 +94,23 @@ class _Query:
     if self.op == "update":
       return SimpleNamespace(data=[dict(r) for r in self.db._update(self._matches, self.values)])
 
-    rows = [r for r in self.db.rows if self._matches(r)]
+    rows = [r for r in self.db._table_rows(self.name) if self._matches(r)]
+    total = len(rows)
     for column, desc in reversed(self.orders):
       rows.sort(key=lambda r: r[column], reverse=desc)
     if self.window:
       rows = rows[self.window[0]:self.window[1] + 1]
     if self.max_rows is not None:
       rows = rows[:self.max_rows]
-    return SimpleNamespace(data=[dict(r) for r in rows])
+    data = [] if self.head else [dict(r) for r in rows]
+    return SimpleNamespace(data=data, count=total if self.count == "exact" else None)
 
 
 class FakeGapsDB:
-  def __init__(self, rows=None):
+  def __init__(self, rows=None, handovers=None):
     self.rows = [dict(r) for r in rows or []]
+    self.handovers = [dict(h) for h in handovers or []]
+    self.selects = 0
     # Optional callables run just before an insert/update, to simulate a
     # concurrent request changing the table in between.
     self.before_insert = None
@@ -104,8 +119,14 @@ class FakeGapsDB:
     self.fail_with = None
 
   def table(self, name):
-    assert name == "knowledge_gaps"
-    return _Query(self)
+    assert name in ("knowledge_gaps", "handovers")
+    return _Query(self, name)
+
+  def _table_rows(self, name):
+    if name == "knowledge_gaps":
+      self.selects += 1
+      return self.rows
+    return self.handovers
 
   def _insert(self, values):
     if self.before_insert:

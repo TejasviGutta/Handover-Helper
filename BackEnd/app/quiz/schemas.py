@@ -268,3 +268,7 @@ class AttemptSummary(BaseModel):
   total: int
   percent: int
   completed_at: datetime
+
+
+class AssessmentResult(AttemptSummary):
+  participant: str

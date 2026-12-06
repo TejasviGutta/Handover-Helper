@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { useRole } from "../lib/useRole.js";
 import { canAccessAdmin } from "../lib/roles.js";
@@ -12,6 +12,7 @@ import {
   updateGapStatus,
 } from "../lib/gapsApi.js";
 import { DEMO_HANDOVER_ID } from "../lib/mockGaps.js";
+import { HandoverNavbar } from "../components/HandoverPageChrome.jsx";
 import "../styles/dashboard.css";
 import "../styles/admin.css";
 import "../styles/create-quiz.css";
@@ -25,15 +26,6 @@ const FILTERS = [
 ];
 
 const STATUS_LABELS = { open: "Open", answered: "Answered", dismissed: "Not needed" };
-
-function moveNavbarGlow(event) {
-  if (event.pointerType !== "mouse") return;
-  const bounds = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.style.setProperty("--glow-x", `${event.clientX - bounds.left}px`);
-  event.currentTarget.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
-}
-
-const navClass = ({ isActive }) => (isActive ? "is-active" : undefined);
 
 // A missing flag means the backend didn't say, so allow it.
 function allowed(flag) {
@@ -102,6 +94,8 @@ export default function CloseGaps() {
   const showAdmin = canAccessAdmin(role, isDeparting);
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedId = searchParams.get("handover") ?? "";
+  // Deep link: /close-gaps?handover=<id>&gap=<gap_id> opens that gap directly.
+  const requestedGapId = searchParams.get("gap") ?? "";
 
   const [email, setEmail] = useState("");
   // "loading" | "ready" | "unreachable" (demo data) | "error" (e.g. signed out)
@@ -210,6 +204,18 @@ export default function CloseGaps() {
       .then((items) => {
         if (cancelled) return;
         setLoaded({ handoverId: activeId, gaps: items });
+        const linked = requestedGapId ? items.find((gap) => gap.id === requestedGapId) : null;
+        if (linked) {
+          // Pick the tab that shows the linked gap. Dismissed gaps only appear in All.
+          setFilter(linked.status === "dismissed" ? "all" : linked.status);
+          setSelectedId(linked.id);
+          // In the one-column layout the detail is below the list; move there.
+          if (window.matchMedia("(max-width: 900px)").matches) {
+            requestAnimationFrame(() => detailHeading.current?.focus());
+          }
+          return;
+        }
+        // No link, or the gap isn't in this handover: same as before.
         const first = items.filter((gap) => gap.status === "open").sort(byPriority)[0] ?? null;
         setFilter("open");
         setSelectedId(first?.id ?? [...items].sort(byPriority)[0]?.id ?? null);
@@ -225,7 +231,7 @@ export default function CloseGaps() {
     return () => {
       cancelled = true;
     };
-  }, [activeId, waitingForHandovers, reloadKey]);
+  }, [activeId, waitingForHandovers, reloadKey, requestedGapId]);
 
   useEffect(() => {
     if (addOpen) addInput.current?.focus();
@@ -512,23 +518,7 @@ export default function CloseGaps() {
 
   return (
     <div className="dash-shell admin-shell cq-shell gaps-shell">
-      <nav className="landing-navbar" aria-label="Main" onPointerMove={moveNavbarGlow}>
-        <Link className="landing-nav-brand" to="/dashboard" aria-label="Handover Helper dashboard">
-          H<span>H</span>
-        </Link>
-        <div className="landing-nav-group landing-nav-main">
-          <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
-          <NavLink to="/upload" className={navClass}>Upload Files</NavLink>
-          <NavLink to="/create-quiz" className={navClass}>Quizzes</NavLink>
-          {showAdmin && <NavLink to="/admin" className={navClass}>Admin</NavLink>}
-        </div>
-        <div className="landing-nav-group landing-nav-account">
-          {email && <span className="app-nav-email">{email}</span>}
-          <button type="button" className="landing-nav-register" onClick={handleSignOut}>
-            Sign out
-          </button>
-        </div>
-      </nav>
+      <HandoverNavbar showAdmin={showAdmin} email={email} onSignOut={handleSignOut} />
 
       <main className="dash-main admin-main cq-main gaps-main">
         <h1>Close the gaps</h1>
@@ -537,7 +527,7 @@ export default function CloseGaps() {
         <ol className="cq-steps" aria-label="Handover steps">
           <li><Link to="/upload"><span aria-hidden="true">1</span>Gather</Link></li>
           <li><Link to="/learn"><span aria-hidden="true">2</span>Learn</Link></li>
-          <li aria-current="step"><span aria-hidden="true">3</span>Close the gaps</li>
+          <li aria-current="step"><Link to="/close-gaps"><span aria-hidden="true">3</span>Close the gaps</Link></li>
         </ol>
 
         {demo && (

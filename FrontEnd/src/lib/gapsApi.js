@@ -90,6 +90,30 @@ export function listHandovers(options) {
   return request("/handovers", options);
 }
 
+/**
+ * Gaps across every handover the user can access (admins: all handovers), for
+ * the Admin "Knowledge Gaps" tab. No demo fallback: throws GapsUnavailableError
+ * when the backend is not reachable.
+ *
+ * @param {"open" | "answered" | "dismissed" | "all"} [status="open"]
+ * @param {{ limit?: number, signal?: AbortSignal }} [options] limit: 1-200, default 50
+ * @returns {Promise<{ gaps: (Gap & { project_name: string })[],
+ *   counts: { open: number, answered: number, dismissed: number } }>}
+ *   gaps sorted by times_asked, then last_asked_at; counts cover every status.
+ *   Link to a gap with closeGapsLink(gap).
+ */
+export function listAllGaps(status = "open", { limit, signal } = {}) {
+  const params = new URLSearchParams({ status });
+  if (limit !== undefined) params.set("limit", String(limit));
+  return request(`/gaps?${params}`, { signal });
+}
+
+/** Close the gaps page URL that opens this gap directly. */
+export function closeGapsLink(gap) {
+  const params = new URLSearchParams({ handover: gap.handover_id, gap: gap.id });
+  return `/close-gaps?${params}`;
+}
+
 /** @returns {Promise<Gap[]>} sorted by times_asked, then last_asked_at */
 export async function listGaps(handoverId) {
   if (isDemo(handoverId)) return mockListGaps(handoverId);
