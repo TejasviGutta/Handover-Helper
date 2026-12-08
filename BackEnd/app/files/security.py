@@ -26,6 +26,9 @@ import zipfile
 # Keep this the same as the limit on the upload page.
 MAX_FILE_SIZE = 20 * 1024 * 1024
 
+# Support large CSV fields within the existing upload size limit.
+csv.field_size_limit(max(csv.field_size_limit(), MAX_FILE_SIZE))
+
 # The file endings we allow.
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".csv", ".txt"}
 
@@ -35,8 +38,6 @@ ALLOWED_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".csv", ".txt"}
 MAX_UNZIPPED_SIZE = 200 * 1024 * 1024  # 200 MB once unpacked
 MAX_ZIP_ENTRIES = 5000  # number of files packed inside
 
-# How much of a text file to sample when checking it's really text.
-TEXT_SAMPLE_SIZE = 64 * 1024  # 64 KB
 
 # The longest original file name we keep as a label.
 MAX_LABEL_LENGTH = 200
@@ -157,13 +158,12 @@ def check_text(content):
 
     # The text must read as UTF-8 (the common standard) or Windows-1252
     # (what older Excel versions save CSVs as).
-    # "final=False" stops it failing if the sample cuts a letter in half.
     for encoding in ("utf-8", "cp1252"):
         try:
             text = codecs.getincrementaldecoder(encoding)().decode(sample, final=True)
 
             # Reject hidden binary control characters
-            if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text):
+            if re.search(r"[\x00-\x08\x0b\x0e-\x1f\x7f]", text):
                 raise FileRejected("Invalid text file contents")
 
             return

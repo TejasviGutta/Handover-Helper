@@ -116,3 +116,49 @@ def test_corrupted_document():
 
     with pytest.raises(FileRejected, match="Corrupted"):
         validate_file("test.docx", corrupted)
+
+
+# Accept CSV fields larger than Python's default limit
+def test_large_csv_field():
+    content = ("description\n" + "a" * 200000 + "\n").encode()
+    result = validate_file("large.csv", content)
+    assert result["extension"] == ".csv"
+
+
+# Allow form feed characters in exported reports
+@pytest.mark.parametrize("filename", ["report.txt", "report.csv"])
+def test_form_feed_allowed(filename):
+    content = b"First page\x0cSecond page"
+    result = validate_file(filename, content)
+    assert result["size"] == len(content)
+
+
+# Confirm other invalid control characters remain blocked
+def test_invalid_control_character():
+    with pytest.raises(FileRejected, match="Invalid text"):
+        validate_file("test.txt", b"Text\x01Content")
+
+
+# Confirm ZIP limits are enforced before decompression
+@pytest.mark.parametrize(
+    "limit", ["MAX_ZIP_ENTRIES", "MAX_UNZIPPED_SIZE"]
+)
+def test_zip_limits_before_integrity_check(monkeypatch, limit):
+    from app.files import security
+
+    content = make_document("word/test.txt")
+
+    # Lower the limit to test rejection without a huge archive
+    monkeypatch.setattr(security, limit, 0)
+
+    def unexpected_testzip(self):
+        pytest.fail("Integrity check ran before ZIP limits")
+
+    monkeypatch.setattr(
+        security.zipfile.ZipFile,
+        "testzip",
+        unexpected_testzip
+    )
+
+    with pytest.raises(FileRejected, match="File type not supported"):
+        validate_file("test.docx", content)
