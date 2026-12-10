@@ -335,3 +335,26 @@ a.dash-btn {
   border: 1px solid #d4c9ef;
   border-radius: 8px;
 }
+
+
+.gap-filters {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 14px;
+  flex-wrap: wrap;
+}
+
+.gap-filters .gap-on {
+  background: #6b4fd3;
+  color: #fff;
+  border-color: #6b4fd3;
+}
+
+.gap-textarea {
+  resize: vertical;
+  max-width: 520px;
+}
+
+.gap-answer {
+  margin-top: 8px;
+}

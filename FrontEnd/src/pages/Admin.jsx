@@ -4,31 +4,15 @@ import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "../lib/supabaseClient.js";
 import { handoverApi } from "../lib/handoverApi.js";
 import { useRole } from "../lib/useRole.js";
+import {
+  answerGap,
+  closeGapsLink,
+  listAllGaps,
+  updateGapStatus,
+} from "../lib/gapsApi.js";
 import { ROLES, ADMIN_ROLES } from "../lib/roles.js";
 import "../styles/admin.css";
 import "../styles/landing.css";
-
-/* ---------- Sample data (these tabs are connected later by teammates) ---------- */
-const GAPS = [
-  {
-    id: 1,
-    question: "Who approves refunds over $5,000?",
-    project: "Payments Service",
-    asked: 6,
-  },
-  {
-    id: 2,
-    question: "Where are the staging DB credentials stored?",
-    project: "Data Warehouse Migration",
-    asked: 4,
-  },
-  {
-    id: 3,
-    question: "What is the renewal date for the CRM contract?",
-    project: "Q4 Sales Pipeline",
-    asked: 2,
-  },
-];
 
 const TABS = [
   "Overview",
@@ -71,14 +55,6 @@ function formatDecisionDate(value) {
   });
 }
 
-function SampleNote() {
-  return (
-    <p className="admin-sample">
-      Sample data until this tab is connected to the database.
-    </p>
-  );
-}
-
 export default function Admin() {
   const navigate = useNavigate();
   const { status, user, role: myRole } = useRole();
@@ -102,7 +78,14 @@ export default function Admin() {
   const [reviewComments, setReviewComments] = useState({});
   const [reviewBusy, setReviewBusy] = useState(null);
   const [reviewResult, setReviewResult] = useState(null);
-  const [gaps, setGaps] = useState(GAPS);
+  // Knowledge gaps from the backend. null while loading.
+  const [gapData, setGapData] = useState(null);
+  const [gapsError, setGapsError] = useState("");
+  const [gapFilter, setGapFilter] = useState("open");
+  const [gapAnswers, setGapAnswers] = useState({});
+  const [gapBusy, setGapBusy] = useState(null);
+  const [gapResult, setGapResult] = useState(null);
+  const [gapReload, setGapReload] = useState(0);
   // Decisions from the backend. null while loading.
   const [decisions, setDecisions] = useState(null);
   const [decisionsError, setDecisionsError] = useState("");
@@ -197,6 +180,22 @@ export default function Admin() {
     return () => controller.abort();
   }, [status]);
 
+  useEffect(() => {
+    if (status !== "ready") return undefined;
+    const controller = new AbortController();
+    listAllGaps(gapFilter, { limit: 100, signal: controller.signal })
+      .then((data) => {
+        setGapData(data);
+        setGapsError("");
+      })
+      .catch((failure) => {
+        if (controller.signal.aborted) return;
+        setGapData({ gaps: [], counts: { open: 0, answered: 0, dismissed: 0 } });
+        setGapsError(failure.message);
+      });
+    return () => controller.abort();
+  }, [status, gapFilter, gapReload]);
+
   async function handleSignOut() {
     await supabase.auth.signOut();
     navigate("/");
@@ -254,7 +253,39 @@ export default function Admin() {
     }
   }
 
-  const resolveGap = (id) => setGaps((g) => g.filter((x) => x.id !== id));
+  async function saveGapAnswer(gap) {
+    const answer = (gapAnswers[gap.id] ?? "").trim();
+    if (!answer) return;
+    setGapBusy(gap.id);
+    setGapResult(null);
+    try {
+      await answerGap(gap.id, answer);
+      setGapAnswers((current) => ({ ...current, [gap.id]: "" }));
+      setGapResult({ error: false, text: "Answer saved." });
+      setGapReload((n) => n + 1);
+    } catch (failure) {
+      setGapResult({ error: true, text: failure.message });
+    } finally {
+      setGapBusy(null);
+    }
+  }
+
+  async function changeGapStatus(gap, nextStatus) {
+    setGapBusy(gap.id);
+    setGapResult(null);
+    try {
+      await updateGapStatus(gap.id, nextStatus);
+      setGapResult({
+        error: false,
+        text: nextStatus === "dismissed" ? "Question dismissed." : "Question reopened.",
+      });
+      setGapReload((n) => n + 1);
+    } catch (failure) {
+      setGapResult({ error: true, text: failure.message });
+    } finally {
+      setGapBusy(null);
+    }
+  }
 
   // Progress = approved documents / all documents for that handover.
   const rows = useMemo(
@@ -546,28 +577,124 @@ export default function Admin() {
 
         {tab === "Knowledge Gaps" && (
           <>
-            <SampleNote />
-            <div className="list">
-              {gaps.length === 0 && (
-                <p className="empty">No open gaps. Nice work.</p>
-              )}
-              {gaps.map((g) => (
-                <div key={g.id} className="list-item">
-                  <div>
-                    <strong>{g.question}</strong>
-                    <p>
-                      {g.project} · asked {g.asked} times in Q&amp;A chat
-                    </p>
-                  </div>
-                  <button
-                    className="dash-btn small"
-                    onClick={() => resolveGap(g.id)}
-                  >
-                    Mark answered
-                  </button>
-                </div>
+            {gapResult && (
+              <div
+                className={gapResult.error ? "notice notice-error" : "notice"}
+                role={gapResult.error ? "alert" : "status"}
+              >
+                {gapResult.text}
+              </div>
+            )}
+            {gapsError && (
+              <div className="notice notice-error" role="alert">
+                Knowledge gaps could not be loaded: {gapsError}
+              </div>
+            )}
+            <div className="gap-filters" role="tablist" aria-label="Gap status">
+              {["open", "answered", "dismissed"].map((key) => (
+                <button
+                  key={key}
+                  role="tab"
+                  aria-selected={gapFilter === key}
+                  className={
+                    gapFilter === key ? "dash-btn small gap-on" : "dash-btn small"
+                  }
+                  onClick={() => {
+                    setGapFilter(key);
+                    setGapData(null);
+                    setGapResult(null);
+                  }}
+                >
+                  {key.charAt(0).toUpperCase() + key.slice(1)}
+                  {gapData ? ` (${gapData.counts[key] ?? 0})` : ""}
+                </button>
               ))}
             </div>
+            {gapData === null && <p className="admin-loading">Loading gaps…</p>}
+            {gapData?.gaps.length === 0 && !gapsError && (
+              <div className="list">
+                <p className="empty">
+                  {gapFilter === "open"
+                    ? "No open gaps. Nice work."
+                    : `No ${gapFilter} questions.`}
+                </p>
+              </div>
+            )}
+            {gapData?.gaps.length > 0 && (
+              <div className="list">
+                {gapData.gaps.map((g) => {
+                  const busyHere = gapBusy === g.id;
+                  const draft = gapAnswers[g.id] ?? "";
+                  return (
+                    <div key={g.id} className="list-item">
+                      <div>
+                        <strong>{g.question}</strong>
+                        <p>
+                          {g.project_name} · asked {g.times_asked}{" "}
+                          {g.times_asked === 1 ? "time" : "times"} in Q&amp;A chat
+                        </p>
+                        {g.status === "answered" && g.answer && (
+                          <p className="gap-answer">
+                            <b>Answer:</b> {g.answer}
+                          </p>
+                        )}
+                        {canReview && g.status === "open" && (
+                          <>
+                            <textarea
+                              className="review-comment gap-textarea"
+                              rows={2}
+                              value={draft}
+                              maxLength={5000}
+                              disabled={busyHere}
+                              placeholder="Type the answer for the incoming employee"
+                              aria-label={`Answer for ${g.question}`}
+                              onChange={(event) =>
+                                setGapAnswers((current) => ({
+                                  ...current,
+                                  [g.id]: event.target.value,
+                                }))
+                              }
+                            />
+                          </>
+                        )}
+                      </div>
+                      <div className="actions">
+                        {canReview && g.status === "open" && (
+                          <>
+                            <button
+                              className="btn-solid"
+                              disabled={Boolean(gapBusy) || !draft.trim()}
+                              onClick={() => saveGapAnswer(g)}
+                            >
+                              {busyHere ? "Saving…" : "Save answer"}
+                            </button>
+                            <button
+                              className="dash-btn small"
+                              disabled={Boolean(gapBusy)}
+                              onClick={() => changeGapStatus(g, "dismissed")}
+                            >
+                              Dismiss
+                            </button>
+                          </>
+                        )}
+                        {canReview && g.status === "dismissed" && (
+                          <button
+                            className="dash-btn small"
+                            disabled={Boolean(gapBusy)}
+                            onClick={() => changeGapStatus(g, "open")}
+                          >
+                            Reopen
+                          </button>
+                        )}
+                        <Link className="dash-btn small" to={closeGapsLink(g)}>
+                          Open
+                        </Link>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 
